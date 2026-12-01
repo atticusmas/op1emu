@@ -82,6 +82,7 @@ static unsigned char *tm_dscs;
 static size_t tm_dsz;
 extern bu32 tm_iline, tm_next_pc;
 extern bu64 tm_ready[12], tm_stall_reg;
+extern int spec_on;
 static int
 th_tm (SIM_CPU *cpu, const struct fins *x, bu32 pc)
 {
@@ -91,7 +92,8 @@ th_tm (SIM_CPU *cpu, const struct fins *x, bu32 pc)
   /* (speed) the next instruction in line, in the fetch line the core is in: with nothing for the model to do (the
      description's first byte 0), only where the core goes next; with only address registers to wait for (2), that
      wait here; anything else, the model's whole step */
-  if (__builtin_expect (pc == tm_next_pc && (pc >> 5) == tm_iline && ((pc + len - 1) >> 5) == tm_iline && d[0] != 1, 1))
+  if (__builtin_expect (pc == tm_next_pc && (pc >> 5) == tm_iline && ((pc + len - 1) >> 5) == tm_iline && d[0] != 1
+			&& !(spec_on && (pc == LBREG (0) || pc == LBREG (1))), 1))   /* spec (src/spec.c): a loop's bottom through the step */
     {
       if (d[0])
 	{

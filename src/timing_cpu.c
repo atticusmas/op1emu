@@ -37,6 +37,10 @@ enum { WB_UNC = 0, WB_WT, WB_VICTIM, WB_FLUSH, WB_MMR };
 #define WB_FILL(a, t, hold) do { if (__builtin_expect (wb_on, 0)) wb_fill (a, t, hold); } while (0)
 typedef int64_t s64;
 typedef int32_t s32;
+/* spec (src/spec.c, --spec-hang / --spec-count): the wrong path. Every hook is marked "spec" and does nothing unless asked for */
+extern int spec_on, spec_hung;
+void spec_branch (u32 at, u32 wrong); void spec_target (u32 at, u32 wrong); void spec_step (u32 pc); void spec_port (const char *what, u32 a);
+#define SPEC_PORT(what, a) do { if (__builtin_expect (spec_hung, 0)) spec_port (what, a); } while (0)
 
 static struct { const char *name; double v; const char *what; } cp[] = {
   { "bp", 1, "the dynamic branch predictor (0: only the static rule)" },
@@ -155,6 +159,7 @@ static inline int port_of (u8 k) { return k == MK_DDR || k == MK_UNC ? 0 : 1; }
 /* a transfer of `hold` cycles on the port of memory kind k, asked now: its start */
 static inline u64 port_take (u8 k, u64 now, u32 hold)
 {
+  if (__builtin_expect (spec_hung, 0) && k != MK_MMR && k != MK_CMMR) spec_port ("a transfer to DDR or L2 (a fill, an uncached access or a write going out)", 0);   /* spec */
   u64 *pf = &port_free[port_of (k)];
   u64 start = now > *pf ? now : *pf;
   *pf = start + hold;
@@ -559,19 +564,21 @@ static u64 branch (const struct tm_dsc *d, u32 pc, int len)
   if (d->br == BR_COND) {
     if (e) {
       int pred = e->ctr >= 2;
-      if (pred != taken || (taken && e->target != target)) { pen = k_br_miss; st_brmiss++; }
+      if (pred != taken || (taken && e->target != target)) { pen = k_br_miss; st_brmiss++;
+        if (__builtin_expect (spec_on, 0)) spec_branch (pc, pred ? e->target : pc + len); }   /* spec */
       if (taken) { if (e->ctr < 3) e->ctr++; e->target = target; } else if (e->ctr) e->ctr--;
       e->lru = ++lru_clock;
     } else {
       int pred = (d->flags & FL_B) != 0;                 /* the static rule: (BP) means taken */
       pen = pred == taken ? (taken ? k_br_taken : 0) : k_br_miss;
       if (pred != taken) st_brmiss++;
+      if (__builtin_expect (spec_on, 0) && pred != taken) spec_branch (pc, pred ? target : pc + len);   /* spec */
       st_brstatic++;
       if (bp_on && taken) { e = bp_learn (pc); e->ctr = 2; e->target = target; e->kind = d->br; }
     }
   } else {
     if (e && e->target == target) pen = 0;
-    else if (e) { pen = k_br_target; st_brmiss++; e->target = target; }
+    else if (e) { pen = k_br_target; st_brmiss++; if (__builtin_expect (spec_on, 0)) spec_target (pc, e->target); e->target = target; }   /* spec */
     else { pen = k_br_taken; st_brstatic++; if (bp_on) { e = bp_learn (pc); e->target = target; e->kind = d->br; e->ctr = 3; } }
     if (e) e->lru = ++lru_clock;
   }
@@ -726,10 +733,12 @@ static void step (const struct tm_dsc *d, u32 pc, int len)
   }
   if (d->def_ld) for (u32 u = d->def_ld; u; u &= u - 1) ready[__builtin_ctz (u)] = now + k_pld;
   if (d->def_mv) for (u32 u = d->def_mv; u; u &= u - 1) ready[__builtin_ctz (u)] = now + k_pmv;
+  if (__builtin_expect (spec_on, 0)) spec_step (pc);   /* spec: a hardware loop's last pass */
   if (d->br) { u64 p = branch (d, pc, len); now += p; st_stall_br += p; if (pprof) pprof[pc >> 12].sbr += p; }
   if (d->extra) { now += d->extra; st_extra_pp += d->extra; }
   if (d->flags & (FL_SYNC | FL_CACHE)) {
     if (d->flags & FL_SYNC) {         /* SSYNC / CSYNC: the write buffer drains */
+      if (__builtin_expect (spec_hung, 0) && mem_read16 (pc) == 0x0024) spec_port ("SSYNC", pc);   /* spec */
       u64 last = 0, arrive = now;   /* (arrive: wbuf) */
       for (u32 i = 0; i < k_wb_depth; i++) if (wb_done[i] > last) last = wb_done[i];
       if (last > now) { st_stall_wb += last - now; now = last; }

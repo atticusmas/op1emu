@@ -23,7 +23,7 @@ ifneq ($(findstring gcc,$(shell $(CC) --version 2>/dev/null | head -n 1)$(CC)),)
 CFLAGS += -DTH_NO_MUSTTAIL -flto=auto
 endif
 endif
-SRC = src/emu.c src/devices.c src/hle.c src/rom.c src/hle_fs.c src/hle_dev.c src/hle_input.c src/live.c src/selftest.c src/usbmidi.c src/timing.c src/timing_cpu.c src/parity.c src/wbuf.c src/msi.c src/msi_sync.c core/bfin-sim.c
+SRC = src/emu.c src/devices.c src/hle.c src/rom.c src/hle_fs.c src/hle_dev.c src/hle_input.c src/live.c src/selftest.c src/usbmidi.c src/timing.c src/timing_cpu.c src/parity.c src/wbuf.c src/msi.c src/msi_sync.c src/spec.c core/bfin-sim.c
 HDR = src/emu.h core/bfin-sim.h core/sim-main.h core/emu_bus.h src/timing_rom.h src/sec2.c src/sock.h
 PROF = pgo/op1emu.profdata
 PGOFLAGS = $(if $(and $(filter Darwin,$(UNAME)),$(wildcard $(PROF))),-fprofile-instr-use=$(PROF) -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled,)

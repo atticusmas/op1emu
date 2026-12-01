@@ -355,6 +355,8 @@ static void cec_raise (int ivg)
     case IVG_IRPTEN: emu_stop ("raise 4"); break;
     default: RETIREG = oldpc | (ivg == curr_ivg ? 1 : 0); break;
     }
+    { extern int spec_on; void spec_irq (int, u32); if (__builtin_expect (spec_on, 0) && ivg != IVG_EMU && ivg != IVG_RST)
+        spec_irq (ivg, ivg == IVG_EVX ? RETXREG : oldpc); }   /* spec (src/spec.c): the flushed instructions' loads */
     { void pa_irq_entry (int, u32); extern int pa_hazards, pa_sec_nest; if (__builtin_expect (pa_hazards | pa_sec_nest, 0)) pa_irq_entry (ivg, oldpc); }
     { extern int wb_on; void wb_irq_entry (int, u32); if (__builtin_expect (wb_on, 0)) wb_irq_entry (ivg, oldpc); }   /* wbuf (src/wbuf.c) */
     if ((cec.evt_override & 0xff80) & (1 << ivg)) PCREG = cec.evt[1];
@@ -977,6 +979,23 @@ static void cplb_check_one (int side, u32 a, int write)
   }
   if (!ok) { cplb_fault (side, a, write, 0, side ? 0x2c : 0x26); return; }
   if (side || !write ? (user && !ur) : !(user ? uw : sw)) cplb_fault (side, a, write, m, side ? 0x2b : 0x23);
+}
+/* spec (src/spec.c): the data CPLB that a wrong-path load at a would meet, without a fault: 0 the CPLBs off, 1 an
+   entry (its properties in *props), 2 the default lets it through, 3 a miss, 4 a multiple hit */
+int emu_spec_cplb (u32 a, u32 *props)
+{
+  if (!cplb_d_on) return 0;
+  u32 m = cplb_match (0x1fc00100, a);
+  if (m & (m - 1)) return 4;
+  if (m) { *props = cplb_reg[0][1][__builtin_ctz (m)]; return 1; }
+  u32 df = mmr_store_get (0x1fc00010);
+  return df >> (cplb_l1 (a) ? 8 : 4) & 1 ? 2 : 3;
+}
+/* spec, --spec-fault: the cancelled load's data CPLB miss, delivered at the instruction pc */
+void emu_spec_cplb_miss (u32 a, u32 pc)
+{
+  PCREG = pc;
+  cplb_fault (0, a, 0, 0, 0x26);
 }
 static void cplb_check_data (u32 a, int size, int write)
 {
@@ -1610,6 +1629,7 @@ int main (int argc, char **argv)
     else if (!strcmp (argv[i], "--seconds") && i + 1 < argc) emu_seconds = atof (argv[++i]);   /* emulator-fidelity: stop after this much of the unit's time */
     else if (pa_option (argc, argv, &i)) ;
     else if (wb_option (argc, argv, &i)) ;   /* wbuf (src/wbuf.c) */
+    else if (({ int spec_option (int, char **, int *); spec_option (argc, argv, &i); })) ;   /* spec (src/spec.c): --spec-hang, --spec-count */
     else if (!strcmp (argv[i], "--sec-book")) { extern int sec_book; sec_book = 1; }   /* the event controller by the book (src/sec2.c), one source at a time */
     else if (({ int msi_option (int, char **, int *); msi_option (argc, argv, &i); })) ;   /* emulator-fidelity: --msi */
     else if (argv[i][0] != '-') ldr = argv[i];
@@ -1644,6 +1664,7 @@ int main (int argc, char **argv)
   hle_init ();
   pa_init ();
   { void tm_init (void); tm_init (); }       /* emulator-timing: nothing unless --timing */
+  { void spec_init (void); spec_init (); }   /* spec: nothing unless --spec-hang or --spec-count */
   { extern void hle_frames (u32); for (int i = 1; i < argc; i++) if (!strcmp (argv[i], "--frames") && i + 1 < argc) hle_frames (atoi (argv[i + 1])); }
   { extern void hle_b2_debug (void); for (int i = 1; i < argc; i++) if (!strcmp (argv[i], "--b2")) hle_b2_debug (); }
   { extern void hle_log_call (u32); for (int i = 1; i < argc; i++) if (!strcmp (argv[i], "--log-call") && i + 1 < argc) hle_log_call (strtoul (argv[i + 1], 0, 16)); }
@@ -1679,6 +1700,7 @@ int main (int argc, char **argv)
   { void wdg_kick_report (void); pa_report (); wdg_kick_report (); }   /* fidelity-sec: now in src/sec2.c */
   { void msi_report (void); msi_report (); }
   { void tm_report (void); tm_report (); }
+  { void spec_report (void); spec_report (); }   /* spec */
   { extern void hle_input_report (void); hle_input_report (); }
   profile_report ();
   /* the screen: the frame buffer pointer at 0x0801b804 (firmware-facts.md), 480 x 256 RGB565 */

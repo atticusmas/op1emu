@@ -4003,6 +4003,12 @@ decode_dsp32mac_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
   if (((1 << mmod) & (P ? 0x131b : 0x1b5f)) == 0)
     illegal_instruction (cpu);
 
+  /* a pair is R1:0, R3:2, R5:4 or R7:6 (the ADSP-BF70x Blackfin+ Programming Reference, "Dual 16-bit MAC
+     Operations", p. 2-29): with an odd dst MAC1 would write R(dst + 1), R7 giving P0. Refused, as
+     decode_dsp32mult_0 refuses it.  */
+  if (P && (dst & 1) && (w0 || w1))
+    illegal_instruction (cpu);
+
   /* First handle MAC1 side.  */
   if (w1 == 1 || op1 != 3)
     {

@@ -5101,8 +5101,12 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       else
 	val0 = acc1 - acc0;
 
+      /* saturate_s32 sets *overflow only when it saturates: sat starts at 0 for each (it was read uninitialised, so
+	 V and VS came on with no overflow) */
+      sat = 0;
       sval0 = saturate_s32 (val0, &sat);
       sat_i = sat;
+      sat = 0;
       sval1 = saturate_s32 (val1, &sat);
       sat_i |= sat;
       if (s)

@@ -843,11 +843,14 @@ static int selftest_rnd (void)
      mult32   Rd = Rs * Rt, Rd+1:Rd = Rs * Rt, A1:0 = / += / -= Rs * Rt, and with a move to Rd or Rd+1:Rd: "Mult32"
               (pp. 8-85, 8-86), "Mac32" and "Mac32WithMv" (pp. 8-72 .. 8-75), Table 2-10 (p. 2-30): V for a
               register result, AV0 for A1:0; Table 2-18 (p. 2-47): V and AV0 report an overflow (the result's true
-              value outside the destination's range, whether saturated or, with NS, wrapped: "Saturation", p. 1-10),
-              VS and AV0S stay set.
+              value outside the destination's range, saturated), VS and AV0S stay set; a pair read of A1:0 sets AZ
+              and AN from the pair's 64 bits ("MvAxToDreg", p. 8-58: AZ, AN, V, VS).
               [unit] A1:0 in the NS modes (IS,NS, IU,NS) wraps at 72 bits, not saturated (the unit ran A1:0 += in
               IS,NS; IU,NS and A1:0 =, -= take the same rule, not run there); an A1:0 form leaves A0.X 0;
-              0x80000000 * 0x80000000 (signed fraction) into A1:0 is 2^63, not saturated.
+              0x80000000 * 0x80000000 (signed fraction) into A1:0 is 2^63, not saturated; in an NS mode a result
+              that wraps sets no V and an A1:0 that wraps no AV0 (the unit ran a pair read and A1:0 +=; the
+              register result Rd = Rs * Rt (IS,NS), (IU,NS) follows the same rule, not run there); a pair read sets AN
+              (the unit ran IS,NS; AZ and the unsigned formats by the reference's table only).
      mult16   Rd.L = Rs.x * Rt.x and Rd.L = (A0 = / += Rs.x * Rt.x) in the modes default, FU, IS, IU, T, TFU, S2RND,
               ISS2, IH: "MAC Instruction Options" (pp. 2-31, 2-32), Tables 2-4 and 2-5 (p. 2-11), "Rounding MAC
               Results", "Biased Rounding", Table 2-7 (pp. 2-12 .. 2-14), "Mult16" (p. 8-84), "Mac16WithMv" (p.
@@ -1045,7 +1048,7 @@ static void is_mult32 (int n)
         i128 acc = ((i128) (sgn ? (i128) (int8_t) in.a1x : (i128) (u8) in.a1x) << 64) | ((i128) in.a1w << 32) | in.a0w;
         if (op0 != 3) {
           acc = op0 == 0 ? p : op0 == 1 ? acc + p : acc - p;
-          is_av0 (&want, !is_in (acc, sgn, 72));
+          is_av0 (&want, !ns && !is_in (acc, sgn, 72));      /* NS: a wrap sets no AV0 [unit] */
           acc = ns ? (sgn ? (i128) ((unsigned __int128) acc << 56) >> 56 : acc & (((i128) 1 << 72) - 1))   /* NS: wraps */
                    : is_clamp (acc, sgn, 72);
           want.a0w = (u32) acc; want.a1w = (u32) (acc >> 32); want.a1x = (u32) (acc >> 64) & 0xff; want.a0x = 0;
@@ -1054,12 +1057,15 @@ static void is_mult32 (int n)
       }
       if (MM || w0) {
         if (P) {
-          is_v (&want, !is_in (v, sgn, 64));
+          is_v (&want, !ns && !is_in (v, sgn, 64));
           u64 r = ns ? (u64) v : (u64) is_clamp (v, sgn, 64);
           want.r[dst] = (u32) r; want.r[dst + 1] = (u32) (r >> 32);
+          if (!MM) {                                      /* a pair read of A1:0: AZ, AN from its 64 bits [unit: AN] */
+            want.astat &= ~(I_AZ | I_AN); want.astat |= (r == 0 ? I_AZ : 0) | (r >> 63 ? I_AN : 0);
+          }
         } else {
           i128 q = frac ? is_rnd (v, 32, trunc, rm) : v;
-          is_v (&want, !is_in (q, sgn, 32));
+          is_v (&want, !ns && !is_in (q, sgn, 32));
           want.r[dst] = ns ? (u32) q : (u32) is_clamp (q, sgn, 32);
         }
       }

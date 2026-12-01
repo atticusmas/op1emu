@@ -1,12 +1,18 @@
 /* open-field emulator: high-level stand-ins for devices of the unit that the emulator does not model at the
  * register level. Each hook says which firmware function it replaces, how that was found, and what it answers.
  */
+#ifdef __linux__
+#define _GNU_SOURCE                       /* syscall (), for the restart's close_range */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdint.h>
 #include <errno.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #ifdef _WIN32
 #include <process.h>
 #endif
@@ -296,6 +302,22 @@ static void restart_now (void *arg)
   if (code < 0) { emu_stop ("restart: could not run the emulator again"); return; }
   _exit (code);
 #else
+#ifdef __linux__
+  /* usbmidi_before_exec's report went into emu.log's buffer after the flush above, and the exec would drop it. execv
+     also hands every open file down, and the new start opens its own: this start's (the eMMC image, the two logs
+     just renamed) are marked to close at the exec, and stay open here if it fails. close_range's mark needs Linux
+     5.11; before, or without the call, one descriptor at a time */
+  fflush (NULL);
+  { int marked = 0;
+#ifdef SYS_close_range
+    marked = syscall (SYS_close_range, 3u, ~0u, 4u /* CLOSE_RANGE_CLOEXEC */) == 0;
+#endif
+    if (!marked) {
+      long top = sysconf (_SC_OPEN_MAX);
+      if (top < 0 || top > 65536) top = 65536;
+      for (int fd = 3; fd < top; fd++) { int fl = fcntl (fd, F_GETFD); if (fl >= 0) fcntl (fd, F_SETFD, fl | FD_CLOEXEC); }
+    } }
+#endif
   execv (exe, nv);
   emu_stop ("restart: could not run the emulator again (%s)", strerror (errno));
 #endif

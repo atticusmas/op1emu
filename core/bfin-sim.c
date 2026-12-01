@@ -5319,12 +5319,13 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 
       TRACE_INSN (cpu, "R%i = - R%i%s;", dst0, src0, amod1 (s, 0));
 
+      /* V: the negation of 0x80000000 overflows, saturated (S) or not (NS); cleared otherwise; VS stays set (the
+	 ADSP-BF70x Blackfin+ Programming Reference, "Neg32", pp. 8-42, 8-43: VS, V, AN, AZ; Table 2-18) */
+      SET_ASTATREG (v, val == 0x80000000);
+      if (val == 0x80000000)
+	SET_ASTATREG (vs, 1);
       if (s && val == 0x80000000)
-	{
-	  val = 0x7fffffff;
-	  SET_ASTATREG (v, 1);
-	  SET_ASTATREG (vs, 1);
-	}
+	val = 0x7fffffff;
       else if (val == 0x80000000)
 	val = 0x80000000;
       else

@@ -37,6 +37,10 @@ Also keep personal data out: no names, home folder paths, host names, serial num
    ```
 
    ```bash
+   ./op1emu --self-test isa
+   ```
+
+   ```bash
    ./op1emu --self-test jit 100000
    ```
 

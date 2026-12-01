@@ -4491,19 +4491,19 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       TRACE_INSN (cpu, "A0 -= A1%s;", s ? " (W32)" : "");
 
       acc0 -= acc1;
-      if ((bs64)acc0 < -0x8000000000ll)
+      if (s == 1)
+	{
+	  /* A0 -= A1 (W32): the difference saturated at signed 32 bits, sign-extended into A0.X, AV0 and AV0S when it
+	     saturates (see A0 += A1 (W32) below) */
+	  if ((bs64)acc0 > 0x7fffffffll)
+	    acc0 = 0x7fffffffull, sat = 1;
+	  else if ((bs64)acc0 < -0x80000000ll)
+	    acc0 = -0x80000000ull, sat = 1;
+	}
+      else if ((bs64)acc0 < -0x8000000000ll)
 	acc0 = -0x8000000000ull, sat = 1;
       else if ((bs64)acc0 >= 0x7fffffffffll)
 	acc0 = 0x7fffffffffull, sat = 1;
-
-      if (s == 1)
-	{
-	  /* A0 -= A1 (W32)  */
-	  if (acc0 & (bu64)0x8000000000ll)
-	    acc0 &= 0x80ffffffffll, sat = 1;
-	  else
-	    acc0 &= 0xffffffffll;
-	}
       STORE (AXREG (0), (acc0 >> 32) & 0xff);
       STORE (AWREG (0), acc0 & 0xffffffff);
       STORE (ASTATREG (az), acc0 == 0);
@@ -4992,19 +4992,25 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	}
 
       acc0 += acc1;
-      acc0 = saturate_s40_astat (acc0, &v);
-
-      if (aop == 2 && s == 1)   /* A0 += A1 (W32)  */
+      if (aop == 2 && s == 1)
 	{
-	  if (acc0 & (bs40)0x8000000000ll)
-	    acc0 &= 0x80ffffffffll;
-	  else
-	    acc0 &= 0xffffffffll;
+	  /* A0 += A1 (W32): "signed saturate the result at 32 bits, sign extended" (the ADSP-BF70x Blackfin+
+	     Programming Reference, "AddSubAcc", p. 8-13); AV0 set when it saturates, cleared otherwise, AV0S set with
+	     it (Table 2-18, p. 2-47). A unit answered so (2026-12-01, a known-answer pack): 0x7fffffff + 1 gives
+	     00:7fffffff with AV0, AV0S; ff:80000000 + ff:ffffffff gives ff:80000000 with AV0, AV0S, AN, AC0; the
+	     same for -= below. This core masked the 40-bit sum instead (00:80000000, 80:7fffffff) */
+	  v = acc0 > 0x7fffffffll || acc0 < -0x80000000ll;
+	  if (acc0 > 0x7fffffffll)
+	    acc0 = 0x7fffffffll;
+	  else if (acc0 < -0x80000000ll)
+	    acc0 = -0x80000000ll;
 	}
+      else
+	acc0 = saturate_s40_astat (acc0, &v);
 
       STORE (AXREG (0), acc0 >> 32);
       STORE (AWREG (0), acc0);
-      SET_ASTATREG (av0, v && acc1);
+      SET_ASTATREG (av0, (aop == 2 && s == 1) ? v : v && acc1);
       if (v)
 	SET_ASTATREG (av0s, v);
 

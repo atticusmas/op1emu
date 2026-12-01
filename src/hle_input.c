@@ -26,7 +26,7 @@
  *   9500 turn 0 3         knob 0 (blue) .. 3 (red), steps (negative the other way)
  *   9900 shot name        the frame buffer to out/shots/name.raw
  *   9950 jack in          a cable into the line input jack (jack out: taken out); see below
- *   9960 volume 16384     messages of the controller's own (--kb-uart only): see "The controller's own messages"
+ *   9960 volume 16384     messages of the controller's own (--kb-uart or --kb-answers): see "The controller's own messages"
  *   9970 battery present 77 30 -123 4000
  *   9980 power grace
  *   when "TEXT" +MS press 6   an event set off by the firmware's log: MS after the first log line holding TEXT (any
@@ -428,7 +428,8 @@ static int h_main_loop (u32 pc, void *a)
     if (e->kind == EV_SHOT) { shot (e->name); continue; }
     if (e->kind == EV_KB) {                                  /* the controller's own message: on its line, or not at all */
       if (KB_LINE && kb_ready ()) kb_send (e, emu_time);
-      else LOG ("input: %.3f s: %s not sent: the controller's line is modelled only with --kb-uart or --kb-answers\n", (double) emu_time / CCLK_HZ, kb_say (e));
+      else LOG ("input: %.3f s: %s not sent: %s\n", (double) emu_time / CCLK_HZ, kb_say (e),
+                KB_LINE ? "the controller's line is not up yet" : "the controller's line is modelled only with --kb-uart or --kb-answers");
       continue;
     }
     if (e->kind == EV_TURN) {

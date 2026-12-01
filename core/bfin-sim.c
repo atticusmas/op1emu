@@ -6713,7 +6713,13 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       {
 	__int128 lo = acc_signed ? -((__int128) 1 << 71) : 0;
 	__int128 hi = acc_signed ? ((__int128) 1 << 71) - 1 : ((__int128) 1 << 72) - 1;
-	if (acc < lo)
+	/* in the NS modes (IS,NS and IU,NS) A1:0 is not saturated: it wraps at 72 bits. A unit's answer (2026-12-01, a
+	   known-answer pack): A1:0 = 7f:ffffffff:fffffff0, A1:0 += 0x10000 * 0x10000 (IS,NS) gives
+	   80:00000000:fffffff0, where saturating gave 7f:ffffffff:ffffffff. The reference (p. 2-23: "The NS option
+	   prevents saturation ... the specified result register") does not say whether A1:0 is such a register */
+	if (ns)
+	  acc = acc_signed ? (__int128) ((unsigned __int128) acc << 56) >> 56 : acc & (((__int128) 1 << 72) - 1);
+	else if (acc < lo)
 	  acc = lo;
 	else if (acc > hi)
 	  acc = hi;

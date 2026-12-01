@@ -40,7 +40,9 @@ static u32 rnd32 (void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; r
      wants 2^63 in A1:0);
    - a 32-bit result of a fraction is the high word, rounded at bit 31 (RND_MOD 0: to even, 1: up) or truncated
      (T, TFU), saturated to the format; of an integer, saturated to 32 bits, or the low word with NS;
-   - A1:0 is 72 bits, saturated to the format (signed or mixed: -2^71 .. 2^71 - 1, unsigned: 0 .. 2^72 - 1);
+   - A1:0 is 72 bits, saturated to the format (signed or mixed: -2^71 .. 2^71 - 1, unsigned: 0 .. 2^72 - 1), but in
+     the NS modes (IS,NS, IU,NS) it wraps at 72 bits: a unit's answer (2026-12-01, a known-answer pack), where this
+     model saturated it before;
    - a pair takes the 64 bits (from a multiply: the product; from A1:0: saturated to 64 bits, the low 64 with NS:
      inferred, the reference does not spell out the 64-bit case). */
 static int m_signed (int mode) { return mode < 4; }
@@ -134,7 +136,10 @@ static int selftest_mult (void)
         if (op0 != 3) {
           i128 p = m_prod (mmod, x, y, 0);
           acc = op0 == 0 ? p : op0 == 1 ? acc + p : acc - p;
-          acc = sgn ? m_clamp (acc, -((i128) 1 << 71), ((i128) 1 << 71) - 1) : m_clamp (acc, 0, ((i128) 1 << 72) - 1);
+          if ((mmod & 7) == 3 || (mmod & 7) == 7)       /* NS: wraps at 72 bits */
+            acc = sgn ? (i128) ((unsigned __int128) acc << 56) >> 56 : acc & (((i128) 1 << 72) - 1);
+          else
+            acc = sgn ? m_clamp (acc, -((i128) 1 << 71), ((i128) 1 << 71) - 1) : m_clamp (acc, 0, ((i128) 1 << 72) - 1);
           eax0 = 0;
         }
         if (w0 && P) { u64 v = m_to64 (mmod, acc); er[dst & ~1] = (u32) v; er[dst | 1] = (u32) (v >> 32); }

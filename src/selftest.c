@@ -41,8 +41,9 @@ static u32 rnd32 (void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; r
    - a 32-bit result of a fraction is the high word, rounded at bit 31 (RND_MOD 0: to even, 1: up) or truncated
      (T, TFU), saturated to the format; of an integer, saturated to 32 bits, or the low word with NS;
    - A1:0 is 72 bits, saturated to the format (signed or mixed: -2^71 .. 2^71 - 1, unsigned: 0 .. 2^72 - 1), but in
-     the NS modes (IS,NS, IU,NS) it wraps at 72 bits: a unit's answer (2026-12-01, a known-answer pack), where this
-     model saturated it before;
+     the NS modes (IS,NS, IU,NS) it wraps at 72 bits: a unit's answer (2026-12-01, a known-answer pack: one case,
+     A1:0 += in IS,NS; IU,NS and A1:0 =, -= take the same rule, not run there), where this model saturated it
+     before;
    - a pair takes the 64 bits (from a multiply: the product; from A1:0: saturated to 64 bits, the low 64 with NS:
      inferred, the reference does not spell out the 64-bit case). */
 static int m_signed (int mode) { return mode < 4; }
@@ -842,13 +843,15 @@ static int selftest_rnd (void)
      mult32   Rd = Rs * Rt, Rd+1:Rd = Rs * Rt, A1:0 = / += / -= Rs * Rt, and with a move to Rd or Rd+1:Rd: "Mult32"
               (pp. 8-85, 8-86), "Mac32" and "Mac32WithMv" (pp. 8-72 .. 8-75), Table 2-10 (p. 2-30): V for a
               register result, AV0 for A1:0; Table 2-18 (p. 2-47): V and AV0 report an overflow (the result's true
-              value outside the destination's range, whether saturated or, with NS, wrapped: "Saturation", p. 1-10),
-              VS and AV0S stay set. Only the results (the registers, A0 and A1) are compared for now, not these
-              flags (V, V_COPY, VS, AV0, AV0S): the core's 32 x 32 multiplies do not write them yet (docs/GAPS.md,
-              A10). Setting them in the core alone would make the JIT's own code for Rd = Rs * Rt (T) and (IS,NS)
-              disagree with the interpreter, so a follow-up changes both and compares the flags here again.
-              [unit] A1:0 in the NS modes (IS,NS, IU,NS) wraps at 72 bits, not saturated; an A1:0 form leaves A0.X
-              0; 0x80000000 * 0x80000000 (signed fraction) into A1:0 is 2^63, not saturated.
+              value outside the destination's range, saturated; on a unit an (IS,NS) pair read and A1:0 += that
+              wrap set no V or AV0), VS and AV0S stay set. Only the results (the registers, A0 and A1) are compared
+              for now, not these flags (V, V_COPY, VS, AV0, AV0S): the core's 32 x 32 multiplies do not write them
+              yet (docs/GAPS.md, A10). Setting them in the core alone would make the JIT's own code for
+              Rd = Rs * Rt (T) and (IS,NS) disagree with the interpreter, so a follow-up changes both and compares
+              the flags here again.
+              [unit] A1:0 in the NS modes (IS,NS, IU,NS) wraps at 72 bits, not saturated (the unit ran A1:0 += in
+              IS,NS; IU,NS and A1:0 =, -= take the same rule, not run there); an A1:0 form leaves A0.X 0;
+              0x80000000 * 0x80000000 (signed fraction) into A1:0 is 2^63, not saturated.
      mult16   Rd.L = Rs.x * Rt.x and Rd.L = (A0 = / += Rs.x * Rt.x) in the modes default, FU, IS, IU, T, TFU, S2RND,
               ISS2, IH: "MAC Instruction Options" (pp. 2-31, 2-32), Tables 2-4 and 2-5 (p. 2-11), "Rounding MAC
               Results", "Biased Rounding", Table 2-7 (pp. 2-12 .. 2-14), "Mult16" (p. 8-84), "Mac16WithMv" (p.

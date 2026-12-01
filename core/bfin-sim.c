@@ -6635,8 +6635,9 @@ bfplus_round_hi (SIM_CPU *cpu, __int128 v)
    Reference, Table 2-10 "MAC Instructions and Status": every form that writes a register sets or clears V; Table
    2-18: V is "set when the most recent ALU0 or MAC0 operation result targeting a non-accumulator register
    overflowed, otherwise it is cleared", VS set with it and left set). Overflowed: the result's true value is not in
-   the register's range, whether it was then saturated or, in an NS mode, wrapped ("Saturation": "Overflow is the
-   alternative to saturation"). Queued (STORE), as the registers.  */
+   the register's range and it was saturated. In an NS mode (IS,NS, IU,NS) a result that wraps sets no V (and an
+   A1:0 that wraps no AV0): a unit's answer (2026-12-01, a known-answer pack: R1:0 = A1:0 (IS,NS) with a value
+   beyond 64 bits signed, V clear; A1:0 += in IS,NS past 2^71, AV0 clear). Queued (STORE), as the registers.  */
 static void
 bfplus_set_v (SIM_CPU *cpu, int ovf)
 {
@@ -6692,7 +6693,7 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       if (integer)
 	{
 	  __int128 lo = is_signed ? -(__int128) 0x80000000 : 0, hi = is_signed ? 0x7fffffff : 0xffffffff;
-	  ovf = prod < lo || prod > hi;
+	  ovf = !ns && (prod < lo || prod > hi);
 	  if (ns)
 	    r = (bu32) prod;
 	  else if (is_signed)
@@ -6736,7 +6737,7 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	__int128 lo = acc_signed ? -((__int128) 1 << 71) : 0;
 	__int128 hi = acc_signed ? ((__int128) 1 << 71) - 1 : ((__int128) 1 << 72) - 1;
 	/* AV0, AV0S: A1:0 overflowed (Table 2-10: the A1:0 forms set or clear AV0 and leave AV1; Table 2-18) */
-	int aovf = acc < lo || acc > hi;
+	int aovf = !ns && (acc < lo || acc > hi);
 	/* in the NS modes (IS,NS and IU,NS) A1:0 is not saturated: it wraps at 72 bits. A unit's answer (2026-12-01, a
 	   known-answer pack): A1:0 = 7f:ffffffff:fffffff0, A1:0 += 0x10000 * 0x10000 (IS,NS) gives
 	   80:00000000:fffffff0, where saturating gave 7f:ffffffff:ffffffff. The reference (p. 2-23: "The NS option
@@ -6765,7 +6766,7 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	__int128 v = acc;
 	__int128 lo = acc_signed ? -((__int128) 1 << 63) : 0;
 	__int128 hi = acc_signed ? ((__int128) 1 << 63) - 1 : ((__int128) 1 << 64) - 1;
-	int ovf = v < lo || v > hi;
+	int ovf = !ns && (v < lo || v > hi);
 	if (!ns)
 	  v = v < lo ? lo : v > hi ? hi : v;
 	STORE (DREG (dst & ~1), (bu32) v);
@@ -6785,7 +6786,7 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	if (integer)
 	  {
 	    __int128 lo = is_signed ? -(__int128) 0x80000000 : 0, hi = is_signed ? 0x7fffffff : 0xffffffff;
-	    ovf = acc < lo || acc > hi;
+	    ovf = !ns && (acc < lo || acc > hi);
 	    if (ns)
 	      r = (bu32) acc;
 	    else if (is_signed)

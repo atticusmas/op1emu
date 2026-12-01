@@ -6631,6 +6631,21 @@ bfplus_round_hi (SIM_CPU *cpu, __int128 v)
   return hi;
 }
 
+/* V and its copy for a 32 x 32 multiply's register result, VS when V is set (the ADSP-BF70x Blackfin+ Programming
+   Reference, Table 2-10 "MAC Instructions and Status": every form that writes a register sets or clears V; Table
+   2-18: V is "set when the most recent ALU0 or MAC0 operation result targeting a non-accumulator register
+   overflowed, otherwise it is cleared", VS set with it and left set). Overflowed: the result's true value is not in
+   the register's range, whether it was then saturated or, in an NS mode, wrapped ("Saturation": "Overflow is the
+   alternative to saturation"). Queued (STORE), as the registers.  */
+static void
+bfplus_set_v (SIM_CPU *cpu, int ovf)
+{
+  STORE (ASTATREG (v), ovf);
+  STORE (ASTATREG (v_copy), ovf);
+  if (ovf)
+    STORE (ASTATREG (vs), 1);
+}
+
 /* emulator-perf: always_inline, for the block engine's specialized handlers (tools/gen_fast.py) */
 static inline __attribute__((always_inline)) void
 decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
@@ -6652,10 +6667,12 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
      R3 = ceil(2^36 / 28), then >>> 4 (the tape browser's vector of records, 0x8c0d73de). Shifted, every such
      division gave twice the answer, and the tape browser (shift + tape) copied twice its records and stopped the
      firmware (research/emulator.md, "A fault found") */
+  /* the special case: 0x80000000 * 0x80000000 is 1.0, which a register cannot hold (V) */
+  int special = 0;
   if (!integer && is_signed && !mixed)
     {
       if (DREG (src0) == 0x80000000 && DREG (src1) == 0x80000000 && !mixed)
-	prod = ((__int128) 1 << 63) - 1;
+	prod = ((__int128) 1 << 63) - 1, special = 1;
       else
 	prod <<= 1;
     }
@@ -6667,11 +6684,15 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	  bu64 r = (bu64) prod;
 	  STORE (DREG (dst & ~1), (bu32) r);
 	  STORE (DREG (dst | 1), (bu32) (r >> 32));
+	  bfplus_set_v (cpu, special);
 	  return;
 	}
       bu32 r;
+      int ovf = special;
       if (integer)
 	{
+	  __int128 lo = is_signed ? -(__int128) 0x80000000 : 0, hi = is_signed ? 0x7fffffff : 0xffffffff;
+	  ovf = prod < lo || prod > hi;
 	  if (ns)
 	    r = (bu32) prod;
 	  else if (is_signed)
@@ -6683,10 +6704,11 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	{
 	  __int128 x = trunc ? prod >> 32 : bfplus_round_hi (cpu, prod);
 	  if (is_signed && x > 0x7fffffff)
-	    x = 0x7fffffff;
+	    x = 0x7fffffff, ovf = 1;
 	  r = (bu32) x;
 	}
       STORE (DREG (dst), r);
+      bfplus_set_v (cpu, ovf);
       return;
     }
 
@@ -6713,6 +6735,8 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       {
 	__int128 lo = acc_signed ? -((__int128) 1 << 71) : 0;
 	__int128 hi = acc_signed ? ((__int128) 1 << 71) - 1 : ((__int128) 1 << 72) - 1;
+	/* AV0, AV0S: A1:0 overflowed (Table 2-10: the A1:0 forms set or clear AV0 and leave AV1; Table 2-18) */
+	int aovf = acc < lo || acc > hi;
 	/* in the NS modes (IS,NS and IU,NS) A1:0 is not saturated: it wraps at 72 bits. A unit's answer (2026-12-01, a
 	   known-answer pack): A1:0 = 7f:ffffffff:fffffff0, A1:0 += 0x10000 * 0x10000 (IS,NS) gives
 	   80:00000000:fffffff0, where saturating gave 7f:ffffffff:ffffffff. The reference (p. 2-23: "The NS option
@@ -6724,6 +6748,9 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	  acc = lo;
 	else if (acc > hi)
 	  acc = hi;
+	STORE (ASTATREG (av0), aovf);
+	if (aovf)
+	  STORE (ASTATREG (av0s), 1);
 	STORE (AWREG (0), (bu32) acc);
 	STORE (AWREG (1), (bu32) (acc >> 32));
 	STORE (AXREG (0), 0);
@@ -6736,21 +6763,24 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
     if (w0 && P)
       {
 	__int128 v = acc;
+	__int128 lo = acc_signed ? -((__int128) 1 << 63) : 0;
+	__int128 hi = acc_signed ? ((__int128) 1 << 63) - 1 : ((__int128) 1 << 64) - 1;
+	int ovf = v < lo || v > hi;
 	if (!ns)
-	  {
-	    __int128 lo = acc_signed ? -((__int128) 1 << 63) : 0;
-	    __int128 hi = acc_signed ? ((__int128) 1 << 63) - 1 : ((__int128) 1 << 64) - 1;
-	    v = v < lo ? lo : v > hi ? hi : v;
-	  }
+	  v = v < lo ? lo : v > hi ? hi : v;
 	STORE (DREG (dst & ~1), (bu32) v);
 	STORE (DREG (dst | 1), (bu32) ((bu64) v >> 32));
+	bfplus_set_v (cpu, ovf);
 	return;
       }
     if (w0)
       {
 	bu32 r;
+	int ovf;
 	if (integer)
 	  {
+	    __int128 lo = is_signed ? -(__int128) 0x80000000 : 0, hi = is_signed ? 0x7fffffff : 0xffffffff;
+	    ovf = acc < lo || acc > hi;
 	    if (ns)
 	      r = (bu32) acc;
 	    else if (is_signed)
@@ -6763,12 +6793,15 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	    /* a fraction: saturated to 1.31 when signed or mixed, to 0.32 (0 .. 0xFFFFFFFF) for FU and TFU (the
 	       reference's M32MMOD tables; this saturated every format as 1.31 before) */
 	    __int128 x = trunc ? acc >> 32 : bfplus_round_hi (cpu, acc);
+	    __int128 lo = acc_signed ? -(__int128) 0x80000000 : 0, hi = acc_signed ? 0x7fffffff : 0xffffffff;
+	    ovf = x < lo || x > hi;
 	    if (acc_signed)
 	      r = x > 0x7fffffff ? 0x7fffffff : x < -(__int128) 0x80000000 ? 0x80000000 : (bu32) x;
 	    else
 	      r = x > 0xffffffff ? 0xffffffff : x < 0 ? 0 : (bu32) x;
 	  }
 	STORE (DREG (dst), r);
+	bfplus_set_v (cpu, ovf);
       }
   }
 }

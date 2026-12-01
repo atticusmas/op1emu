@@ -843,12 +843,8 @@ static int selftest_rnd (void)
      mult32   Rd = Rs * Rt, Rd+1:Rd = Rs * Rt, A1:0 = / += / -= Rs * Rt, and with a move to Rd or Rd+1:Rd: "Mult32"
               (pp. 8-85, 8-86), "Mac32" and "Mac32WithMv" (pp. 8-72 .. 8-75), Table 2-10 (p. 2-30): V for a
               register result, AV0 for A1:0; Table 2-18 (p. 2-47): V and AV0 report an overflow (the result's true
-              value outside the destination's range, saturated; on a unit an (IS,NS) pair read and A1:0 += that
-              wrap set no V or AV0), VS and AV0S stay set. Only the results (the registers, A0 and A1) are compared
-              for now, not these flags (V, V_COPY, VS, AV0, AV0S): the core's 32 x 32 multiplies do not write them
-              yet (docs/GAPS.md, A10). Setting them in the core alone would make the JIT's own code for
-              Rd = Rs * Rt (T) and (IS,NS) disagree with the interpreter, so a follow-up changes both and compares
-              the flags here again.
+              value outside the destination's range, whether saturated or, with NS, wrapped: "Saturation", p. 1-10),
+              VS and AV0S stay set.
               [unit] A1:0 in the NS modes (IS,NS, IU,NS) wraps at 72 bits, not saturated (the unit ran A1:0 += in
               IS,NS; IU,NS and A1:0 =, -= take the same rule, not run there); an A1:0 form leaves A0.X 0;
               0x80000000 * 0x80000000 (signed fraction) into A1:0 is 2^63, not saturated.
@@ -880,8 +876,6 @@ static int selftest_rnd (void)
      rnd12/20 Rd.L/H = Rs +/- Rt (RND12), (RND20): "AddSubRnd12", "AddSubRnd20" (pp. 8-207, 8-208): the exact sum
               or difference, rounded up at a tie (biased), RND12 saturated to 16 bits (V, VS), RND20 V cleared;
               AZ, AN from the 16-bit result. [unit] Rt 0x80000000 with - (the reference does not single it out)
-   Not compared yet (the core does not follow the reference there; see mult32 above): the 32 x 32 multiplies' V,
-   V_COPY, VS, AV0 and AV0S.
    Left out (the reference is unclear: docs/GAPS.md, A10): 0x8000 * 0x8000 (signed fraction) into A0 in mult16 (a
    unit gives A0 00:80000000 with no flag, as the core; the extract to a register half after it was not run there),
    AV1 beside a MAC0 form, AC0 after the add with carry and after A0 += A1 (W32) and A0 -= A1 (W32), AZ AN AC0 AC1 of
@@ -1020,7 +1014,6 @@ static void is_check (const u16 *w, int nw, const struct is_st *in, const struct
 static void is_mult32 (int n)
 {
   is_begin ("mult32");
-  const u32 amask = I_V | I_VC | I_VS | I_AV0 | I_AV0S;   /* the flags: not compared yet (the core does not write them) */
   static const u32 accs[][3] = { { 0, 0, 0 }, { 0, 0x12345678, 0x9abcdef0 }, { 0xff, 0xedcba987, 0x65432110 },
                                  { 0x7f, 0xffffffff, 0xfffffff0 }, { 0x80, 0, 0x10 }, { 0xff, 0xffffffff, 0xfffffff0 },
                                  { 0x00, 0x80000000, 0 }, { 0x7f, 0xffffffff, 0x7fffffff } };
@@ -1070,7 +1063,7 @@ static void is_mult32 (int n)
           want.r[dst] = ns ? (u32) q : (u32) is_clamp (q, sgn, 32);
         }
       }
-      is_check (w, 2, &in, &want, amask, 0);
+      is_check (w, 2, &in, &want, 0, 0);
     }
   }
 }

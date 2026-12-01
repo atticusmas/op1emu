@@ -2793,6 +2793,12 @@ decode_PTR2op_0 (SIM_CPU *cpu, bu16 iw0)
       TRACE_INSN (cpu, "%s = %s << 2", dst_name, src_name);
       SET_PREG (dst, PREG (src) << 2);
     }
+  else if (opc == 2)
+    {
+      /* the ADSP-BF70x Blackfin+ Programming Reference, "LShiftPtr" (p. 8-101) and its Ptr2op table: OPC 010 */
+      TRACE_INSN (cpu, "%s = %s << 1", dst_name, src_name);
+      SET_PREG (dst, PREG (src) << 1);
+    }
   else if (opc == 3)
     {
       TRACE_INSN (cpu, "%s = %s >> 2", dst_name, src_name);

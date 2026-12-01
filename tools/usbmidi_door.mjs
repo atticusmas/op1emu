@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // usbmidi_door.mjs: open-field's door in the EMULATED unit, over op1emu's USB MIDI socket (--usb-midi-socket PATH). It
 // uses the install page's own door client (install-page/builder/door.mjs), as scripts/save_logs.mjs and unit_packs.mjs
-// do, and never opens a MIDI port: only the socket. For tests of the emulator, never for the unit.
+// do, and never opens a MIDI port: only the socket. For tests of the emulator, never for the unit. The client is
+// $OP1EMU_DOOR when set, else ../../install-page/builder/door.mjs, else ../../builder/door.mjs (an open-field checkout).
 //
 //   node tools/usbmidi_door.mjs SOCKET hello                 the door's hello (and the identity request's answer)
 //   node tools/usbmidi_door.mjs SOCKET list                  the files of user/pk with their SHA-256
@@ -15,14 +16,20 @@
 //   node tools/usbmidi_door.mjs SOCKET soak SECONDS [N]      hello, list and hash of every pack again and again, counting
 //                                                            answers and faults; across restarts too, and with N a
 //                                                            restart asked (commit, no payload) after every N rounds
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import net from "node:net";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const D = await import(pathToFileURL(join(HERE, "..", "..", "install-page", "builder", "door.mjs")).href);
+const DOOR = process.env.OP1EMU_DOOR ||
+  [join(HERE, "..", "..", "install-page", "builder", "door.mjs"), join(HERE, "..", "..", "builder", "door.mjs")].find((p) => existsSync(p));
+if (!DOOR || !existsSync(DOOR)) {
+  console.log("no door client at " + (DOOR || "../../install-page/builder/door.mjs or ../../builder/door.mjs") + ": set OP1EMU_DOOR to open-field's builder/door.mjs");
+  process.exit(2);
+}
+const D = await import(pathToFileURL(DOOR).href);
 const [sockPath, cmd, ...rest] = process.argv.slice(2);
 if (!sockPath || !cmd) { console.log("usage: node usbmidi_door.mjs SOCKET hello|list|install FILE [NAME]|restart|soak SECONDS"); process.exit(2); }
 const t0 = performance.now();

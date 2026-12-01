@@ -1,7 +1,10 @@
 #!/bin/sh
 # iter.sh [seconds]: rebuild the disk, boot, and show where the boot stopped (for filling in stand-in content)
 cd "$(dirname "$0")"
-/opt/homebrew/bin/python3.12 -I tools/make_disk.py > /dev/null || exit 1
+# Homebrew's Python 3.12 when it is there, else the python3 on the PATH (as live.sh)
+PY=/opt/homebrew/bin/python3.12
+[ -x "$PY" ] || PY=python3
+"$PY" -I tools/make_disk.py > /dev/null || exit 1
 ./run.sh ${1:-60} --max ${2:-4000000000} --json-keys > /dev/null 2>&1
 head -2 out/stderr.txt | tail -1
 grep "^json:" out/emu.log | awk '{print $3}' | tail -${3:-15} | tr '\n' ' '; echo

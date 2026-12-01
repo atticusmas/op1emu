@@ -17,7 +17,7 @@ How sure we are, in the "Sure" column:
 
 **You can trust the emulator for:**
 
-- **What an instruction computes.** The core is checked form by form (`--self-test mult`, `slots`, `fast`, `jit`, `rnd`). On the `-fwrapv` build the whole `--self-test jit 100000` (243,872 forms alone, then 100,000 random programs) and `rnd` (584,000 cases in all four engines) give 0 differences. The firmware's own DSP self-test passes. A pack's DSP arithmetic has been held to its Mac build bit for bit.
+- **What an instruction computes.** The core is checked form by form (`--self-test mult`, `slots`, `fast`, `jit`, `rnd`). On the `-fwrapv` build the whole `--self-test jit 100000` (243,872 forms alone, then 100,000 random programs) and `rnd` (584,000 cases in all four engines) give 0 differences, and again on the build with `--spec-hang` (2026-12-01, with `fast`, `mult`, `slots`, `cplb`, `parity`, `msi` and `wbuf`). With every new option off, that build gives the same output, byte for byte, as the build before `-fwrapv`. That covers the test suite, the long runs with their checkpoint streams, and two three-segment soak pairs (plain, and `--timing unit`). The one exception is `emu.log`'s `bp_follow` parameter line. The firmware's own DSP self-test passes. A pack's DSP arithmetic has been held to its Mac build bit for bit.
 - **What the firmware draws.** Screenshots come from the frame the firmware hands to the display, drawn by TE's own renderer.
 - **What the firmware logs and writes.** Log lines, and the files and formats a pack or TE writes, are the firmware's own.
 - **Whether packs load.** The loader places and joins packs as on the unit; its byte counts and checksums match the unit's logs.

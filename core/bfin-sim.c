@@ -6038,8 +6038,10 @@ decode_dsp32shift_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
          Using (X) sign-extends the fg bit field.  */
       bu32 fg = DREG (src0);
       bu32 bg = DREG (src1);
-      bu32 len = fg & 0x1f;
-      bu32 mask = (1 << min (16, len)) - 1;
+      /* L above 16 (the reference gives 0 .. 16) is taken as 16, in both forms (the (X) form shifted by 16 - L, a
+	 negative count, before) */
+      bu32 len = min (16, fg & 0x1f);
+      bu32 mask = (1 << len) - 1;
       bu32 fgnd = (fg >> 16) & mask;
       int shft = ((fg >> 8) & 0x1f);
 
@@ -6048,15 +6050,29 @@ decode_dsp32shift_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 
       if (sop == 3)
 	{
-	  /* Sign extend the fg bit field.  */
-	  mask = -1;
-	  fgnd = ((bs32)(bs16)(fgnd << (16 - len))) >> (16 - len);
+	  /* (X): bg's bits below p, the field at p, sign-extended from its top bit p + L - 1; with L 0 that is bg's
+	     bit p - 1 (p 0: 0); bits above 31 are lost (the ADSP-BF70x Blackfin+ Programming Reference,
+	     "Shift_Deposit", pp. 8-24, 8-25: its boundary cases, the example L 0, p 16, bg 0x8123 giving
+	     0xFFFF8123) */
+	  bu32 top = shft + len;
+	  bu64 v = (bg & (((bu64) 1 << shft) - 1)) | ((bu64) fgnd << shft);
+	  if (top == 0)
+	    bg = 0;
+	  else if (top >= 32)
+	    bg = (bu32) v;
+	  else
+	    {
+	      bu32 keep = ((bu32) 1 << top) - 1;
+	      bg = ((bu32) v & keep) | (((v >> (top - 1)) & 1) ? ~keep : 0);
+	    }
 	}
-      fgnd <<= shft;
-      mask <<= shft;
-      bg &= ~mask;
-
-      bg |= fgnd;
+      else
+	{
+	  fgnd <<= shft;
+	  mask <<= shft;
+	  bg &= ~mask;
+	  bg |= fgnd;
+	}
       STORE (DREG (dst0), bg);
       setflags_logical (cpu, bg);
     }

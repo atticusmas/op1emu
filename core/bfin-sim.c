@@ -6771,6 +6771,11 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	STORE (DREG (dst & ~1), (bu32) v);
 	STORE (DREG (dst | 1), (bu32) ((bu64) v >> 32));
 	bfplus_set_v (cpu, ovf);
+	/* AZ and AN from the pair's 64 bits (the ADSP-BF70x Blackfin+ Programming Reference, "MvAxToDreg", p. 8-58:
+	   AZ, AN, V, VS affected). A unit's answer (2026-12-01, a known-answer pack): R1:0 = A1:0 (IS,NS) with A1:0
+	   00:80000000:00000001 gives R1:0 80000000:00000001 and AN set */
+	STORE (ASTATREG (az), (bu64) v == 0);
+	STORE (ASTATREG (an), ((bu64) v >> 63) & 1);
 	return;
       }
     if (w0)

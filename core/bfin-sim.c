@@ -5361,6 +5361,11 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       SET_ASTATREG (v, val == 0x80000000);
       if (val == 0x80000000)
 	SET_ASTATREG (vs, 1);
+      /* AC0 (and its copy): the carry of 0 - Rs, set when Rs is 0 and cleared otherwise, as the 16-bit Rd = -Rs
+	 (ALU2op opc 14) sets it. Table 2-9 (p. 2-21) marks AC0 for "Dreg = -Dreg"; the Neg32 page does not. A unit
+	 answered so for (NS) (2026-12-01, a known-answer pack: 0 sets AC0, 5 clears an AC0 set before); (S) by the
+	 same reading, not run there */
+      SET_ASTATREG (ac0, val == 0);
       if (s && val == 0x80000000)
 	val = 0x7fffffff;
       else if (val == 0x80000000)

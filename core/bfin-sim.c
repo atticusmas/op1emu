@@ -4319,69 +4319,28 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
  alu_b2:
   if ((aop == 1 || aop == 0) && aopcde == 5 && x == 0 && s == 0)
     {
-      bs32 val0 = DREG (src0);
-      bs32 val1 = DREG (src1);
-      bs32 res;
-      bs32 signRes;
-      bs32 ovX, sBit1, sBit2, sBitRes1, sBitRes2;
+      bs64 val0 = (bs32) DREG (src0);
+      bs64 val1 = (bs32) DREG (src1);
+      bs64 t;
+      bu32 res;
+      int ovX;
 
       TRACE_INSN (cpu, "R%i.%s = R%i %s R%i (RND12)", dst0, HL ? "L" : "H",
 		  src0, aop & 0x1 ? "-" : "+", src1);
 
-      /* If subtract, just invert and add one.  */
-      if (aop & 0x1)
-	{
-	  if (val1 == 0x80000000)
-	    val1 = 0x7FFFFFFF;
-	  else
-	    val1 = ~val1 + 1;
-	}
-
-      /* Get the sign bits, since we need them later.  */
-      sBit1 = !!(val0 & 0x80000000);
-      sBit2 = !!(val1 & 0x80000000);
-
-      res = val0 + val1;
-
-      sBitRes1 = !!(res & 0x80000000);
-      /* Round to the 12th bit.  */
-      res += 0x0800;
-      sBitRes2 = !!(res & 0x80000000);
-
-      signRes = res;
-      signRes >>= 27;
-
-      /* Overflow if
-           pos + pos = neg
-           neg + neg = pos
-           positive_res + positive_round = neg
-         Shift and upper 4 bits where not the same.  */
-      if ((!(sBit1 ^ sBit2) && (sBit1 ^ sBitRes1))
-	  || (!sBit1 && !sBit2 && sBitRes2)
-	  || ((signRes != 0) && (signRes != -1)))
-	{
-	  /* Both X1 and X2 Neg res is neg overflow.  */
-	  if (sBit1 && sBit2)
-	    res = 0x80000000;
-	  /* Both X1 and X2 Pos res is pos overflow.  */
-	  else if (!sBit1 && !sBit2)
-	    res = 0x7FFFFFFF;
-	  /* Pos+Neg or Neg+Pos take the sign of the result.  */
-	  else if (sBitRes1)
-	    res = 0x80000000;
-	  else
-	    res = 0x7FFFFFFF;
-
-	  ovX = 1;
-	}
-      else
-	{
-	  /* Shift up now after overflow detection.  */
-	  ovX = 0;
-	  res <<= 4;
-	}
-
-      res >>= 16;
+      /* the exact sum or difference (33 bits), rounded at bit 12 (biased), saturated to 16 bits: the ADSP-BF70x
+	 Blackfin+ Programming Reference, "AddSubRnd12" (p. 8-207: prescale up by 4, add or subtract, round and
+	 saturate the upper 16 bits). GDB's code negated Rt in 32 bits and took -0x80000000 as 0x7FFFFFFF, one less
+	 than it is; a unit (2026-12-01, a known-answer pack) gives the exact value: 0x80000800 - 0x80000000 rounds
+	 to 1 with no flag, where that gave 0 with AZ */
+      t = (aop & 0x1) ? val0 - val1 : val0 + val1;
+      t = (t + 0x800) >> 12;
+      ovX = t > 0x7fff || t < -0x8000;
+      if (t > 0x7fff)
+	t = 0x7fff;
+      else if (t < -0x8000)
+	t = -0x8000;
+      res = (bu32) t & 0xffff;
 
       if (HL)
 	STORE (DREG (dst0), REG_H_L (res << 16, DREG (dst0)));
@@ -4398,23 +4357,18 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
  alu_b3:
   if ((aop == 2 || aop == 3) && aopcde == 5 && x == 1 && s == 0)
     {
-      bs32 val0 = DREG (src0);
-      bs32 val1 = DREG (src1);
-      bs32 res;
+      bs64 val0 = (bs32) DREG (src0);
+      bs64 val1 = (bs32) DREG (src1);
+      bu32 res;
 
       TRACE_INSN (cpu, "R%i.%s = R%i %s R%i (RND20)", dst0, HL ? "L" : "H",
 		  src0, aop & 0x1 ? "-" : "+", src1);
 
-      /* If subtract, just invert and add one.  */
-      if (aop & 0x1)
-	val1 = ~val1 + 1;
-
-      res = (val0 >> 4) + (val1 >> 4) + (((val0 & 0xf) + (val1 & 0xf)) >> 4);
-      res += 0x8000;
-      /* Don't sign extend during the shift.  */
-      res = ((bu32)res >> 16);
-
-      /* Don't worry about overflows, since we are shifting right.  */
+      /* the exact sum or difference, rounded at bit 20 (biased): "AddSubRnd20" (p. 8-208). It is within
+	 -0x1000 .. 0x1000: nothing to saturate, V cleared. GDB's code negated Rt in 32 bits, so Ra - 0x80000000
+	 came out as Ra + 0x80000000; a unit (2026-12-01, a known-answer pack) gives the exact value: 0 - 0x80000000
+	 rounds to 0x0800 with no flag, where that gave 0xF800 with AN */
+      res = (bu32) ((((aop & 0x1) ? val0 - val1 : val0 + val1) + 0x80000) >> 20) & 0xffff;
 
       if (HL)
 	STORE (DREG (dst0), REG_H_L (res << 16, DREG (dst0)));

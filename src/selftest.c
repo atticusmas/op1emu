@@ -713,30 +713,28 @@ static int selftest_slots (int rounds)
    (--no-jit) and the JIT. Each answer (R0, the other registers, AZ AN V VS) is checked against a model written here
    in unsigned arithmetic, so it holds whatever the compiler does with a signed overflow: GDB's RND12 code tests a
    sum's sign after an add that can overflow, which gcc without -fwrapv folds away (docs/PORTING.md). The model
-   follows GDB's code (core/bfin-sim.c), not the hardware: a check of the build, not of the instruction set. */
+   follows GDB's code (core/bfin-sim.c) for RND; for RND12 and RND20 it follows a unit's answer (2026-12-01, a
+   known-answer pack): the exact sum or difference, rounded (and for RND12 saturated to 16 bits). GDB's code, which
+   this model followed before, negated Rb in 32 bits (and for RND12 took -0x80000000 as 0x7fffffff): with Rb
+   0x80000000, Ra - Rb came out wrong (0x80000800 - 0x80000000 (RND12): 0, the unit 1; 0 - 0x80000000 (RND20):
+   0xf800, the unit 0x0800). */
 static u32 rn_asr (u32 v, int n) { return v & 0x80000000u ? ~(~v >> n) : v >> n; }
+static int64_t rn_asr64 (int64_t v, int n) { return v < 0 ? ~(~v >> n) : v >> n; }
 static void rn_model (int form, u32 a, u32 b, u32 *res16, int *ov)
 {
   u32 res;
-  if (form < 2) {                                        /* RND12, add (0) or subtract (1) */
-    if (form == 1) b = b == 0x80000000u ? 0x7fffffffu : 0u - b;
-    int s1 = a >> 31, s2 = b >> 31;
-    res = a + b;
-    int r1 = res >> 31;
-    res += 0x800;
-    int r2 = res >> 31;
-    u32 sr = rn_asr (res, 27);
-    if ((!(s1 ^ s2) && (s1 ^ r1)) || (!s1 && !s2 && r2) || (sr != 0 && sr != 0xffffffffu)) {
-      res = s1 && s2 ? 0x80000000u : !s1 && !s2 ? 0x7fffffffu : r1 ? 0x80000000u : 0x7fffffffu;
-      *ov = 1;
-    } else { *ov = 0; res <<= 4; }
-    res = rn_asr (res, 16);
-  } else if (form < 4) {                                 /* RND20, add (2) or subtract (3) */
-    if (form == 3) b = 0u - b;
-    res = rn_asr (a, 4) + rn_asr (b, 4) + (((a & 0xf) + (b & 0xf)) >> 4);
-    res += 0x8000;
-    res >>= 16;
-    *ov = 0;
+  if (form < 4) {                                        /* RND12 + (0), - (1); RND20 + (2), - (3) */
+    int64_t t = form & 1 ? (int64_t) (int32_t) a - (int32_t) b : (int64_t) (int32_t) a + (int32_t) b;
+    if (form < 2) {
+      t = rn_asr64 (t + 0x800, 12);
+      *ov = t > 0x7fff || t < -0x8000;
+      if (t > 0x7fff) t = 0x7fff;
+      else if (t < -0x8000) t = -0x8000;
+    } else {
+      t = rn_asr64 (t + 0x80000, 20);
+      *ov = 0;
+    }
+    res = (u32) t & 0xffff;
   } else {                                               /* RND */
     int sb = a >> 31;
     res = a + 0x8000;

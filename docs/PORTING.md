@@ -114,7 +114,7 @@ The scripts come from a checkout where this repository was `open-field/emulator/
 
 - **The Makefile** asks `uname -s`. On Linux: `-march=native`, `-fno-strict-aliasing -ffp-contract=off`, `-lm` after the sources, no profile. A gcc build also gets `-DTH_NO_MUSTTAIL` and `-flto=auto`. Every build, macOS too, has `-fwrapv`.
 - **No JIT**: `core/bfin-jit-none.c` stands in for it, as on Windows.
-- **The unit's restart** (`--restart`, `src/hle_dev.c`): `main` keeps `argc` and `argv`, and the restart calls `execv("/proc/self/exe", ...)`. On every host the new start gets `--restarted K` right after the program's name: it was put before the last argument, taken for the image's path, and with the options in another order (the disk's folder last) the second start read that folder as the image ("read: Is a directory"). `tools/restart_test.sh BIN LDR DISK OUT` restarts the unit twice through the door with the image not last.
+- **The unit's restart** (`--restart`, `src/hle_dev.c`): `main` keeps `argc` and `argv`, and the restart calls `execv("/proc/self/exe", ...)`. On every host the new start gets `--restarted K` right after the program's name: it was put before the last argument, taken for the image's path, and with the options in another order (the disk's folder last) the second start read that folder as the image ("read: Is a directory"). `tools/restart_test.sh BIN LDR DISK OUT` restarts the unit twice through the door with the image not last. Before the exec a Linux build flushes its streams and marks its open files close-on-exec: without that each restart left three more descriptors open (the eMMC image and the two logs just renamed), and the link's closing report never reached the kept `emu-before-K.log`.
 - **The live view** (`src/live.c`): `clonefile` on macOS only; elsewhere a session copies the booted disk with `cp -a --reflink=auto --sparse=always`. `tools/live_server.py` copies the disk the same way. The booted emulator ends when its parent is no longer the process that started it (it kept that pid), not when its parent is 1: on Linux an orphan goes to the nearest subreaper, which need not be process 1.
 - **`run.sh`** works under dash and makes `out/`; **`src/rom.c`**'s signed divides answer a divisor of -1 without dividing (below).
 
@@ -131,7 +131,15 @@ What was run, in the emulator only, on 2026-11-30: Ubuntu 24.04.5 in a container
 - **`run.sh`** with no argument under dash (Ubuntu's `/bin/sh`) and with arguments under bash, in a folder with no `out/`: both booted.
 - **`--rom-call FILE 0402058c 80000000 ffffffff`** on x86-64 (524,288 zero bytes as FILE): rom.c answers `80000000`, with no trap. The three other signed divides at the same edge answer as ARM64 does.
 
-Not tried on Linux: a real x86-64 machine, another distribution, `live.sh` (it uses `lsof`), `tools/page_test.mjs`, the USB MIDI link from the live view, `--msi`, `--wbuf`, `--sec-nest`, the parity modes, `--rom` (no ROM capture in the container) and a long soak.
+**On a real x86-64 machine**, 2026-11-30, in the emulator only: Linux Mint 21.3 (Ubuntu 22.04's packages: glibc 2.35, gcc 11.4), a Ryzen 7 3700X, Node 22.17; no clang there; the invented disk, with one base pack for the door.
+
+- `make CC=gcc` builds the sources as they stand (about 30 s), and `make check` passes (41 s).
+- Two batch runs with `--checkpoint`, `--frames 100` and `--audio-raw` (2.2 G instructions; 2.5 G with the tape, the metronome and two notes): the checkpoint streams, logs, frames, shots, audio and disk files are, byte for byte, those of the Linux build made before this support was in the sources (`f51f131` with pull request #4's changes).
+- `tools/restart_test.sh`: PASS, three starts, with 8 to 9 descriptors open in each (before the restart closed its files: three more after every restart).
+- The live view (`node tools/live_test.mjs ws://localhost:8020/ws out/live-test 5 --fresh`): every check passes, five restarts included, at a speed of 0.998 to 0.999; the booted emulator and its sessions were gone after the server was stopped.
+- A pack test over `--usb-midi-socket` (keys as controller messages, notes with their velocities, the sound measured) passes.
+
+Not tried on Linux: clang on a real x86-64 machine, a distribution outside Ubuntu's family, `live.sh` (it uses `lsof`), `tools/page_test.mjs`, the USB MIDI link from the live view, `--msi`, `--wbuf`, `--sec-nest`, the parity modes, `--rom` (no ROM capture in the container) and a long soak.
 
 ## Linux, x86-64 with gcc
 

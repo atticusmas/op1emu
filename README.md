@@ -172,7 +172,7 @@ On Windows, run the binary directly with your own `--disk` and `--out` folders (
 | `out/frame.raw`, `out/frames/` | the screen at the end; every 100 ms of the unit's time when it changed |
 | `out/shots/` | the input script's `shot` lines |
 
-Self-tests, which need no firmware: `./op1emu --self-test mult`, `slots`, `cplb`, `fast`, `rnd` (and `jit` on a Mac).
+Self-tests, which need no firmware: `./op1emu --self-test mult`, `slots`, `cplb`, `fast`, `rnd` (and `jit` on a Mac). `make check` runs the short ones (`fast 1` for `fast`) and stops at the first that fails.
 
 ### Reference: input scripts, options, self-tests
 
@@ -314,7 +314,7 @@ node ./tools/usbmidi_probe.mjs /tmp/op1emu-usbmidi.sock shot /tmp/emu-shot.png
 
 - `--usb-midi-socket PATH`: a Unix socket; one client at a time talks raw MIDI bytes both ways (what an app sends to the unit's port, what the unit sends back). No system-wide port. `%p` in PATH is the process id. The scripts' `--socket PATH` uses it; `save_logs.mjs` then writes into the system's temporary folder (`op1emu-logs/`), never `unit/logs/`.
 - `--usb-midi-port NAME`: a CoreMIDI virtual port named NAME for this Mac's apps (Chrome's Web MIDI, the install page with `http://localhost:8010/?port=NAME`, LOCAL ONLY). A name holding "op-1", "op1" or "op 1" is refused. Every app sees it while the emulator runs (Ableton Live too): make it only for a while, and stop the emulator after. The scripts' `--port NAME` takes the port of exactly that name.
-- `tools/usbmidi_door.mjs SOCKET hello|list|install FILE [NAME]|restart|soak SECONDS`: the door's whole change (a pack sent, checked, committed, applied after the restart, checked again) and a soak test, with the install page's own client.
+- `tools/usbmidi_door.mjs SOCKET hello|list|install FILE [NAME]|restart|soak SECONDS`: the door's whole change (a pack sent, checked, committed, applied after the restart, checked again) and a soak test, with the install page's own client. It looks for that client at `install-page/builder/door.mjs`, then at `builder/door.mjs`, in the folder that holds `emulator/`; `OP1EMU_DOOR=FILE` names it otherwise.
 - With the link on, keys from a script go in through the keyboard controller's own handler (`--kb-handler`, which the door's confirm page needs: T1 is key 6), and the unit's restart boots it again on the same disk (`--restart N`; the logs before are kept as `boot-before-K.log`). An input script line `when "TEXT" +MS press 6` presses T1 MS after the first log line holding TEXT, e.g. `when "the confirm page is asked for" +1500 press 6`.
 - The live view: `python3 -I tools/live_server.py --usb-midi` (the running session's socket at `out/live/usbmidi.sock`) or `--usb-midi-port OPF-EMU`.
 

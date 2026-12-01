@@ -1262,6 +1262,14 @@ reg_write (SIM_CPU *cpu, int grp, int reg, bu32 value)
 {
   bu32 *whichreg;
 
+  if (grp < 2)          /* D and P: none of the special cases below */
+    {
+      if (PARALLEL_GROUP != BFIN_PARALLEL_NONE)
+	bfin_queue_reg (&BFIN_CPU_STATE, &BFIN_CPU_STATE.dpregs[(grp << 3) | reg], value);
+      else
+	BFIN_CPU_STATE.dpregs[(grp << 3) | reg] = value;
+      return;
+    }
   /* ASTAT is special!  */
   if (grp == 4 && reg == 6)
     {
@@ -1313,6 +1321,8 @@ reg_read (SIM_CPU *cpu, int grp, int reg)
   bu32 *whichreg;
   bu32 value;
 
+  if (grp < 2)          /* D and P: none of the special cases below */
+    return BFIN_CPU_STATE.dpregs[(grp << 3) | reg];
   /* ASTAT is special!  */
   if (grp == 4 && reg == 6)
     return ASTAT;

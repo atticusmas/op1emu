@@ -2659,10 +2659,13 @@ decode_ALU2op_0 (SIM_CPU *cpu, bu16 iw0)
     {
       bu32 val;
       TRACE_INSN (cpu, "R%i >>= R%i;", dst, src);
+      /* the whole register is the count; above 0x1F the result is 0, and AZ, AN and V follow it as for any count
+	 (the ADSP-BF70x Blackfin+ Programming Reference, Table 8-16, p. 8-120; Table 2-11, p. 2-40: AZ, AN set or
+	 cleared, V cleared): lshiftrt by 32 gives 0 with those flags */
       if (DREG (src) <= 0x1F)
 	val = lshiftrt (cpu, DREG (dst), DREG (src), 32);
       else
-	val = 0;
+	val = lshiftrt (cpu, DREG (dst), 32, 32);
       SET_DREG (dst, val);
     }
   else if (opc == 2)

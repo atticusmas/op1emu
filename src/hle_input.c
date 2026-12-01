@@ -26,6 +26,7 @@
  *   9500 turn 0 3         knob 0 (blue) .. 3 (red), steps (negative the other way)
  *   9900 shot name        the frame buffer to out/shots/name.raw
  *   9950 jack in          a cable into the line input jack (jack out: taken out); see below
+ *   9960 volume 16384     a message of the controller's own (--kb-uart only): see "The controller's own messages"
  *   when "TEXT" +MS press 6   an event set off by the firmware's log: MS after the first log line holding TEXT (any
  *                            event of the list but shot and jack; +MS may be left out: at once). Each fires once.
  *   # a comment
@@ -69,6 +70,14 @@
  * pressed) are sent as the controller's 54..57 and make the click as a hand's press does; a turn between the two
  * leaves the click out. A script's shots are taken at their own time as well (at the audio block's poll), not at the
  * main loop's next turn. Off by default: the runs stay as they were.
+ *
+ * The controller's own messages (2026-12-01). Besides keys and turns the controller tells the firmware the volume
+ * knob's level. The format was read in the firmware and seen to work in the emulator (what a unit sends, and when,
+ * is not known):
+ *   volume N            kind 0x45, one triplet {5, N high, N low}: the level, signed 16 bits; 0 mutes, 32767 is
+ *                       full (0 dB, as when no level was ever sent). 32768..65535 count as negative: wrong gains.
+ *                       The firmware's own curve between: 16384 about -9.1 dB, 8192 about -17.2 dB (measured).
+ * It goes on the controller's line, so only with --kb-uart; without it such a line is logged and not sent.
  * --key-log: a line for every record the firmware posts to the key thread (0x8c0b2794) and every count it adds to a
  * knob (0x8c0b294c), with the task that did it: to see when a key arrived, in either mode.
  */
@@ -89,7 +98,7 @@
 int emu_kb_handler;                  /* --kb-handler */
 static u64 kb_held;
 
-enum { EV_DOWN, EV_UP, EV_TURN, EV_SHOT, EV_JACK };
+enum { EV_DOWN, EV_UP, EV_TURN, EV_SHOT, EV_JACK, EV_KB };   /* EV_KB: a message of the controller's own: kind in a, length in b, bytes in name */
 void hle_input_live_init (void);
 struct ev { u64 ms; int kind, a, b; char name[64]; int taken; };
 static struct ev *evs;
@@ -274,9 +283,28 @@ static void kb_frame (u8 kind, const u8 *pay, int n, u64 at)
   kb_line_free = t;
   kb_frames++; kb_bytes += k;
 }
+/* a message of the controller's own (EV_KB), in words for the log */
+static const char *kb_say (const struct ev *e)
+{
+  static char s[96];
+  const u8 *p = (const u8 *) e->name;
+  if (e->a == 0x45) snprintf (s, sizeof s, "volume %d", (int) (int16_t) (p[1] << 8 | p[2]));
+  else snprintf (s, sizeof s, "message 0x%02x", e->a);
+  return s;
+}
 /* a script's or the live view's key or turn, as the controller reports it; 0 when it is not the controller's */
 static int kb_send (const struct ev *e, u64 at)
 {
+  if (e->kind == EV_KB) {
+    const u8 *p = (const u8 *) e->name;
+    char hex[64] = "";
+    for (int i = 0; i < e->b && i < 16; i++) snprintf (hex + 3 * i, 4, " %02x", p[i]);
+    kb_frame ((u8) e->a, p, e->b, at);
+    LOG ("input: %.3f s: %s (the controller's message 0x%02x {%s }, on the line at %.6f s)\n", (double) emu_time / CCLK_HZ,
+         kb_say (e), e->a, hex, (double) kb_last_sent / CCLK_HZ);
+    snprintf (hle_input_last, sizeof hle_input_last, "%s at %llu ms", kb_say (e), (unsigned long long) (emu_time / (CCLK_HZ / 1000)));
+    return 1;
+  }
   if (e->kind == EV_TURN) {
     int c = 2 * e->b;                                       /* two counts a detent */
     u8 pay[3] = { (u8) ((e->a & 3) + 1), (u8) (c >> 8), (u8) c };
@@ -369,6 +397,11 @@ static int h_main_loop (u32 pc, void *a)
   }
   while ((e = next_due (now_ms))) {
     if (e->kind == EV_SHOT) { shot (e->name); continue; }
+    if (e->kind == EV_KB) {                                  /* the controller's own message: on its line, or not at all */
+      if (emu_kb_uart && kb_ready ()) kb_send (e, emu_time);
+      else LOG ("input: %.3f s: %s not sent: the controller's line is modelled only with --kb-uart\n", (double) emu_time / CCLK_HZ, kb_say (e));
+      continue;
+    }
     if (e->kind == EV_TURN) {
       u32 addr = KNOB_COUNTS + 4 * (e->a & 3);
       mem_write32 (addr, mem_read32 (addr) + 2 * e->b);
@@ -422,6 +455,31 @@ static int h_main_loop (u32 pc, void *a)
   return 0;
 }
 
+/* a message of the controller's own (see the top): 1 when WHAT is one, its words in ARGS; a mistake stops the run */
+static long kb_num (const char *s, long lo, long hi, const char *line)
+{
+  char *end;
+  long v = strtol (s, &end, 0);
+  if (!*s || *end || v < lo || v > hi) { fprintf (stderr, "input: '%s' is not a number from %ld to %ld: %s\n", s, lo, hi, line); exit (2); }
+  return v;
+}
+static int kb_parse (const char *what, const char *args, struct ev *e, const char *line)
+{
+  char t[6][32];
+  int n = sscanf (args, "%31s %31s %31s %31s %31s %31s", t[0], t[1], t[2], t[3], t[4], t[5]);
+  u8 *p = (u8 *) e->name;
+  if (n < 0) n = 0;
+  if (!strcmp (what, "volume")) {
+    if (n != 1) { fprintf (stderr, "input: volume N (0 mute .. 32767 full): %s\n", line); exit (2); }
+    long v = kb_num (t[0], -32768, 65535, line);
+    e->a = 0x45; e->b = 3;
+    p[0] = 5; p[1] = (u8) (v >> 8); p[2] = (u8) v;
+  }
+  else return 0;
+  e->kind = EV_KB;
+  return 1;
+}
+
 void hle_input_load (const char *path)
 {
   FILE *f = fopen (path, "r");
@@ -450,7 +508,10 @@ void hle_input_load (const char *path)
       n = sscanf (r, "%31s %63s %d", what, arg, &b);
       t->e = (struct ev) { 0, 0, atoi (arg), b, "" };
       if (n < 1) { fprintf (stderr, "input: a when line without its event: %s\n", line); exit (2); }
-      if (!strcmp (what, "down")) t->e.kind = EV_DOWN;
+      int off = 0;
+      sscanf (r, "%*31s %n", &off);
+      if (kb_parse (what, r + off, &t->e, line)) ;
+      else if (!strcmp (what, "down")) t->e.kind = EV_DOWN;
       else if (!strcmp (what, "up")) t->e.kind = EV_UP;
       else if (!strcmp (what, "turn")) t->e.kind = EV_TURN;
       else if (!strcmp (what, "press")) {          /* down now, up 80 ms later: two triggers on one text */
@@ -461,7 +522,7 @@ void hle_input_load (const char *path)
         trigs[ntrig].e.kind = EV_UP;
         trigs[ntrig].delay += 80;
       }
-      else { fprintf (stderr, "input: a when line takes down, up, press or turn: %s\n", line); exit (2); }
+      else { fprintf (stderr, "input: a when line takes down, up, press, turn or volume: %s\n", line); exit (2); }
       ntrig++;
       continue;
     }
@@ -469,7 +530,10 @@ void hle_input_load (const char *path)
     if (n < 2) continue;
     if (nev + 2 > cap) { cap = cap ? cap * 2 : 64; evs = realloc (evs, cap * sizeof *evs); }
     struct ev e = { ms, 0, atoi (arg), b, "" };
-    if (!strcmp (what, "down")) e.kind = EV_DOWN;
+    int off = 0;
+    sscanf (line, "%*llu %*31s %n", &off);
+    if (off && kb_parse (what, line + off, &e, line)) ;
+    else if (!strcmp (what, "down")) e.kind = EV_DOWN;
     else if (!strcmp (what, "up")) e.kind = EV_UP;
     else if (!strcmp (what, "turn")) e.kind = EV_TURN;
     else if (!strcmp (what, "shot")) { e.kind = EV_SHOT; snprintf (e.name, sizeof e.name, "%s", arg); }

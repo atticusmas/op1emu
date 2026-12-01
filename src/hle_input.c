@@ -26,7 +26,9 @@
  *   9500 turn 0 3         knob 0 (blue) .. 3 (red), steps (negative the other way)
  *   9900 shot name        the frame buffer to out/shots/name.raw
  *   9950 jack in          a cable into the line input jack (jack out: taken out); see below
- *   9960 volume 16384     a message of the controller's own (--kb-uart only): see "The controller's own messages"
+ *   9960 volume 16384     messages of the controller's own (--kb-uart only): see "The controller's own messages"
+ *   9970 battery present 77 30 -123 4000
+ *   9980 power grace
  *   when "TEXT" +MS press 6   an event set off by the firmware's log: MS after the first log line holding TEXT (any
  *                            event of the list but shot and jack; +MS may be left out: at once). Each fires once.
  *   # a comment
@@ -72,12 +74,22 @@
  * main loop's next turn. Off by default: the runs stay as they were.
  *
  * The controller's own messages (2026-12-01). Besides keys and turns the controller tells the firmware the volume
- * knob's level. The format was read in the firmware and seen to work in the emulator (what a unit sends, and when,
- * is not known):
+ * knob's level, the battery and the power switch. The formats were read in the firmware and each was seen to work
+ * in the emulator (what a unit sends, and when, is mostly not known):
  *   volume N            kind 0x45, one triplet {5, N high, N low}: the level, signed 16 bits; 0 mutes, 32767 is
  *                       full (0 dB, as when no level was ever sent). 32768..65535 count as negative: wrong gains.
  *                       The firmware's own curve between: 16384 about -9.1 dB, 8192 about -17.2 dB (measured).
- * It goes on the controller's line, so only with --kb-uart; without it such a line is logged and not sent.
+ *   battery S C T I V   kind 0x37, 7 bytes {S, C, T, I high, I low, V high, V low}: S the status (present = 1,
+ *                       removed = 0, dead = 2, or a number 0..255), C the charge in %, T the temperature in
+ *                       degrees C, I the current in mA (signed; + charging), V the voltage in mV. "battery removed"
+ *                       alone sends zeros. Until a report comes the firmware takes it that no battery is in. The
+ *                       firmware asserts on any other length, so the length is always 7.
+ *   power M             kind 0x31, 1 byte: active (0x10), standby (0x12), lowbatt (0x18): a log line only; off
+ *                       (0x14) and charging (0x16): the firmware shuts down and tells the controller 0x51 (with
+ *                       --restart the run then stops: src/hle_dev.c); grace (0x20): the "POWER OFF?" popup, which
+ *                       waits for an off; or a number 0..255 (0x21 closed the popup in the emulator; what it means
+ *                       on a unit is not known; unknown modes are logged by the firmware).
+ * They go on the controller's line, so only with --kb-uart; without it such a line is logged and not sent.
  * --key-log: a line for every record the firmware posts to the key thread (0x8c0b2794) and every count it adds to a
  * knob (0x8c0b294c), with the task that did it: to see when a key arrived, in either mode.
  */
@@ -289,6 +301,9 @@ static const char *kb_say (const struct ev *e)
   static char s[96];
   const u8 *p = (const u8 *) e->name;
   if (e->a == 0x45) snprintf (s, sizeof s, "volume %d", (int) (int16_t) (p[1] << 8 | p[2]));
+  else if (e->a == 0x37)
+    snprintf (s, sizeof s, "battery status %u, %u %%, %u C, %d mA, %u mV", p[0], p[1], p[2], (int) (int16_t) (p[3] << 8 | p[4]), p[5] << 8 | p[6]);
+  else if (e->a == 0x31) snprintf (s, sizeof s, "power mode 0x%02x", p[0]);
   else snprintf (s, sizeof s, "message 0x%02x", e->a);
   return s;
 }
@@ -475,6 +490,33 @@ static int kb_parse (const char *what, const char *args, struct ev *e, const cha
     e->a = 0x45; e->b = 3;
     p[0] = 5; p[1] = (u8) (v >> 8); p[2] = (u8) v;
   }
+  else if (!strcmp (what, "battery")) {
+    /* STATUS [CHARGE TEMP MA MV]: the figures may be left out only for "removed" (zeros) */
+    long st = !strcmp (t[0], "present") ? 1 : !strcmp (t[0], "removed") ? 0 : !strcmp (t[0], "dead") ? 2 : -1;
+    if (n >= 1 && st < 0) st = kb_num (t[0], 0, 255, line);
+    if (!(n == 5 || (n == 1 && st == 0))) {
+      fprintf (stderr, "input: battery present|removed|dead|STATUS CHARGE_PCT TEMP_C CURRENT_MA VOLTAGE_MV: %s\n", line);
+      exit (2);
+    }
+    long c = 0, tc = 0, ma = 0, mv = 0;
+    if (n == 5) {
+      c = kb_num (t[1], 0, 255, line); tc = kb_num (t[2], 0, 255, line);
+      ma = kb_num (t[3], -32768, 32767, line); mv = kb_num (t[4], 0, 65535, line);
+    }
+    e->a = 0x37; e->b = 7;
+    p[0] = (u8) st; p[1] = (u8) c; p[2] = (u8) tc;
+    p[3] = (u8) (ma >> 8); p[4] = (u8) ma; p[5] = (u8) (mv >> 8); p[6] = (u8) mv;
+  }
+  else if (!strcmp (what, "power")) {
+    static const struct { const char *name; u8 mode; } m[] = {
+      { "active", 0x10 }, { "standby", 0x12 }, { "off", 0x14 }, { "charging", 0x16 }, { "lowbatt", 0x18 }, { "grace", 0x20 } };
+    if (n != 1) { fprintf (stderr, "input: power active|standby|off|charging|lowbatt|grace|MODE: %s\n", line); exit (2); }
+    long v = -1;
+    for (unsigned i = 0; i < sizeof m / sizeof *m; i++) if (!strcmp (t[0], m[i].name)) v = m[i].mode;
+    if (v < 0) v = kb_num (t[0], 0, 255, line);
+    e->a = 0x31; e->b = 1;
+    p[0] = (u8) v;
+  }
   else return 0;
   e->kind = EV_KB;
   return 1;
@@ -522,7 +564,7 @@ void hle_input_load (const char *path)
         trigs[ntrig].e.kind = EV_UP;
         trigs[ntrig].delay += 80;
       }
-      else { fprintf (stderr, "input: a when line takes down, up, press, turn or volume: %s\n", line); exit (2); }
+      else { fprintf (stderr, "input: a when line takes down, up, press, turn, volume, battery or power: %s\n", line); exit (2); }
       ntrig++;
       continue;
     }

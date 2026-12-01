@@ -6767,6 +6767,15 @@ decode_bfplus_addc (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
     }
   else
     illegal_instruction (cpu);
+  /* (S) (iw1 bit 13, as in the other dsp32alu forms) saturates an overflowing result to the sign of its true value,
+     which is the first operand's; VS is set with V (the ADSP-BF70x Blackfin+ Programming Reference, "AddSubAC0",
+     pp. 8-10, 8-11: the SAT option, and VS, V, AN, AZ affected; Table 2-18) */
+  if (ASTATREG (v))
+    {
+      SET_ASTATREG (vs, 1);
+      if ((iw1 >> 13) & 1)
+	v = (a >> 31) ? 0x80000000 : 0x7fffffff;
+    }
   SET_ASTATREG (az, v == 0);
   SET_ASTATREG (an, v >> 31);
   STORE (DREG (dst0), v);

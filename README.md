@@ -349,7 +349,7 @@ node ./tools/usbmidi_probe.mjs /tmp/op1emu-usbmidi.sock shot /tmp/emu-shot.png
 | `web/` | The page: `index.html`, `app.js`, `style.css`, the device drawing (`make_device.py` writes `device.svg`), `keymap.json` (key numbers), `plain.html` (a plain fallback) |
 | `tools/live_test.mjs`, `tools/page_test.mjs` | Tests of the live view: over its WebSocket, and in headless Chrome |
 | `tools/make_tapes.py` | The tapes' audio on the emulated eMMC (`disk/.emmc.img`) from your export in `tapes/` |
-| `pgo/op1emu.profdata` | The profile the build is optimised with (`make pgo` makes it again) |
+| `pgo/op1emu.profdata`, `pgo/gcc/` | The profile the build is optimised with: clang's on macOS (`make pgo` makes it again), gcc's on Linux (`make CC=gcc pgo`) |
 | `tapes/` | Your export of the unit's tapes: private, read only |
 | `tools/standin_content.py` | The invented factory content and tapes (`make_disk.py` calls it) |
 | `input/` | Input scripts |

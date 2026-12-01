@@ -1569,6 +1569,24 @@ rnd16 (bu64 val)
   return val | sgnbits;
 }
 
+/* a multiplier result rounded to its high half as ASTAT's RND_MOD says (the ADSP-BF70x Blackfin+ Programming
+   Reference, "Rounding MAC Results" and "Biased Rounding", pp. 2-12 .. 2-14, Table 2-7: 0 unbiased, a tie to even;
+   1 biased, a tie (low half 0x8000) up; "Mult16", p. 8-84, and "Mac16WithMv", p. 8-71: every rounding version but
+   (IS), (IU), (ISS2)). Only extract_mult's rounding modes take it: rnd16's other caller, Rd.x = (A0 += A1), is not
+   covered by those pages.  */
+static bu64
+rnd16_mod (SIM_CPU *cpu, bu64 val)
+{
+  bu64 sgnbits;
+
+  if (!ASTATREG (rnd_mod))
+    return rnd16 (val);
+  val += 0x8000;
+  sgnbits = val & 0xffff000000000000ull;
+  val >>= 16;
+  return val | sgnbits;
+}
+
 static bu64
 trunc16 (bu64 val)
 {
@@ -1633,13 +1651,13 @@ extract_mult (SIM_CPU *cpu, bu64 res, int mmod, int MM,
       case 0:
       case M_W32:
       case M_IH:
-	return saturate_s16 (rnd16 (res), overflow);
+	return saturate_s16 (rnd16_mod (cpu, res), overflow);
       case M_IS:
 	return saturate_s16 (res, overflow);
       case M_FU:
 	if (MM)
-	  return saturate_s16 (rnd16 (res), overflow);
-	return saturate_u16 (rnd16 (res), overflow);
+	  return saturate_s16 (rnd16_mod (cpu, res), overflow);
+	return saturate_u16 (rnd16_mod (cpu, res), overflow);
       case M_IU:
 	if (MM)
 	  return saturate_s16 (res, overflow);
@@ -1653,7 +1671,7 @@ extract_mult (SIM_CPU *cpu, bu64 res, int mmod, int MM,
 	return saturate_u16 (trunc16 (res), overflow);
 
       case M_S2RND:
-	return saturate_s16 (rnd16 (res << 1), overflow);
+	return saturate_s16 (rnd16_mod (cpu, res << 1), overflow);
       case M_ISS2:
 	return saturate_s16 (res << 1, overflow);
       default:

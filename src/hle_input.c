@@ -89,7 +89,12 @@
  *                       --restart the run then stops: src/hle_dev.c); grace (0x20): the "POWER OFF?" popup, which
  *                       waits for an off; or a number 0..255 (0x21 closed the popup in the emulator; what it means
  *                       on a unit is not known; unknown modes are logged by the firmware).
- * They go on the controller's line, so only with --kb-uart; without it such a line is logged and not sent.
+ * They go on the controller's line, which is modelled with --kb-uart or --kb-answers; without either such a line is
+ * logged and not sent. With --kb-answers alone the line carries only these messages: keys, turns and shots go the
+ * script's own way. --kb-answers (src/hle_dev.c: the controller's answers to the hello, the USB-C state and the
+ * charger's current) also sends one battery report as soon as the line is up: present (1), 100 %, 29 C, +45 mA,
+ * 4.194 V, the figures of a unit's own log line at 60 s. What a unit sends at power on, and which present status it
+ * uses, is not known.
  * --key-log: a line for every record the firmware posts to the key thread (0x8c0b2794) and every count it adds to a
  * knob (0x8c0b294c), with the task that did it: to see when a key arrived, in either mode.
  */
@@ -225,6 +230,9 @@ int hle_input_triggers (void) { return ntrig; }
 #define KB_BYTE_CYC  4000                   /* a byte at 1 Mbaud, 8N1: 10 us */
 #define FW_ACCUM     0x8c0b294c             /* (knob, counts): add to a knob's counter */
 int emu_kb_uart, emu_key_log;
+extern int emu_kb_answers;                 /* src/hle_dev.c: the controller's line is modelled with it too */
+#define KB_LINE (emu_kb_uart || emu_kb_answers)
+static int kb_battery_sent;
 u32 emu_kb_uart_delay_us;
 void mmr_add (u32 lo, u32 hi, u32 (*rd) (u32, int, int *), void (*wr) (u32, int, u32, int *), const char *name);
 static struct { u64 t; u8 b; } kbq[8192];   /* bytes on the wire: when each has arrived */
@@ -320,6 +328,7 @@ static int kb_send (const struct ev *e, u64 at)
     snprintf (hle_input_last, sizeof hle_input_last, "%s at %llu ms", kb_say (e), (unsigned long long) (emu_time / (CCLK_HZ / 1000)));
     return 1;
   }
+  if (!emu_kb_uart) return 0;                               /* --kb-answers alone: keys and turns go the script's own way */
   if (e->kind == EV_TURN) {
     int c = 2 * e->b;                                       /* two counts a detent */
     u8 pay[3] = { (u8) ((e->a & 3) + 1), (u8) (c >> 8), (u8) c };
@@ -345,11 +354,16 @@ static int kb_send (const struct ev *e, u64 at)
 static void kb_take_events (void)
 {
   if (!kb_ready ()) { if (!kb_said++) LOG ("input: kb-uart: the controller's UART is not set up yet; keys wait\n"); return; }
+  if (emu_kb_answers && !kb_battery_sent++) {
+    /* --kb-answers: a battery report as soon as the line is up (see the top) */
+    struct ev b = { 0, EV_KB, 0x37, 7, { 1, 100, 29, 0x00, 45, 4194 >> 8, 4194 & 0xff } };
+    kb_send (&b, emu_time);
+  }
   u64 now_ms = emu_time / (CCLK_HZ / 1000);
-  while (lq_head != lq_tail) { kb_send (&lq[lq_head], emu_time); lq_head = (lq_head + 1) % LQ; }
+  if (emu_kb_uart) while (lq_head != lq_tail) { kb_send (&lq[lq_head], emu_time); lq_head = (lq_head + 1) % LQ; }
   for (int i = next_ev; i < nev && evs[i].ms <= now_ms; i++) {
     if (evs[i].taken || evs[i].kind == EV_JACK) continue;
-    if (evs[i].kind == EV_SHOT) { shot (evs[i].name); evs[i].taken = 1; }   /* a shot at its own time too, not at the main loop's turn */
+    if (evs[i].kind == EV_SHOT) { if (emu_kb_uart) { shot (evs[i].name); evs[i].taken = 1; } }   /* a shot at its own time too, not at the main loop's turn */
     else if (kb_send (&evs[i], evs[i].ms * (CCLK_HZ / 1000))) evs[i].taken = 1;
   }
   while (ntq && tq[0].ms <= now_ms) {
@@ -401,7 +415,7 @@ static int h_main_loop (u32 pc, void *a)
     return 1;
   }
   u64 now_ms = emu_time / (CCLK_HZ / 1000);
-  if (emu_kb_uart) kb_take_events ();
+  if (KB_LINE) kb_take_events ();
   struct ev *e, jack_auto = { 0, EV_JACK, 1, 0, "" };
   if (emu_line_in_path && !line_in_jack_done && emu_line_in_jack_ms && now_ms >= emu_line_in_jack_ms) {
     /* --line-in: a cable into the line jack once the unit is up (--line-in-jack MS, 5000 by default: at the first
@@ -413,8 +427,8 @@ static int h_main_loop (u32 pc, void *a)
   while ((e = next_due (now_ms))) {
     if (e->kind == EV_SHOT) { shot (e->name); continue; }
     if (e->kind == EV_KB) {                                  /* the controller's own message: on its line, or not at all */
-      if (emu_kb_uart && kb_ready ()) kb_send (e, emu_time);
-      else LOG ("input: %.3f s: %s not sent: the controller's line is modelled only with --kb-uart\n", (double) emu_time / CCLK_HZ, kb_say (e));
+      if (KB_LINE && kb_ready ()) kb_send (e, emu_time);
+      else LOG ("input: %.3f s: %s not sent: the controller's line is modelled only with --kb-uart or --kb-answers\n", (double) emu_time / CCLK_HZ, kb_say (e));
       continue;
     }
     if (e->kind == EV_TURN) {
@@ -602,7 +616,7 @@ void hle_input_live_init (void)
   if (hooked++) return;
   hook_add (MAIN_LOOP_PC, h_main_loop, 0, "input: the main loop");
   hook_add (RETURN_PC, h_return, 0, "input: return");
-  if (emu_kb_uart) {
+  if (KB_LINE) {
     mmr_add (0x20087000, 0x20087040, kb_dma_rd, 0, "UART0 receive DMA (kb-uart)");
     mmr_add (0x20089000, 0x20089040, kb_dma_rd, 0, "UART1 receive DMA (kb-uart)");
   }
@@ -615,5 +629,5 @@ void hle_input_live_init (void)
 void hle_input_report (void)
 {
   if (nev) LOG ("input: %d of %d event(s) done, %llu call(s) into the firmware\n", next_ev, nev, (unsigned long long) calls_made);
-  if (emu_kb_uart) LOG ("input: kb-uart: %llu message(s), %llu byte(s) on the controller's line; %u still on the way\n", (unsigned long long) kb_frames, (unsigned long long) kb_bytes, kbq_tail - kbq_head);
+  if (KB_LINE) LOG ("input: kb-uart: %llu message(s), %llu byte(s) on the controller's line; %u still on the way\n", (unsigned long long) kb_frames, (unsigned long long) kb_bytes, kbq_tail - kbq_head);
 }

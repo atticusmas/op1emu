@@ -1619,6 +1619,7 @@ int main (int argc, char **argv)
     else if (!strcmp (argv[i], "--kb-uart")) { extern int emu_kb_uart; emu_kb_uart = 1; }               /* emulator-gaps: src/hle_input.c */
     else if (!strcmp (argv[i], "--kb-uart-delay") && i + 1 < argc) { extern u32 emu_kb_uart_delay_us; emu_kb_uart_delay_us = strtoul (argv[++i], 0, 0); }
     else if (!strcmp (argv[i], "--key-log")) { extern int emu_key_log; emu_key_log = 1; }
+    else if (!strcmp (argv[i], "--kb-answers")) { extern int emu_kb_answers; emu_kb_answers = 1; }       /* src/hle_dev.c, src/hle_input.c */
     else if (!strcmp (argv[i], "--restart") && i + 1 < argc) { extern int emu_restart_max; emu_restart_max = atoi (argv[++i]); }
     else if (!strcmp (argv[i], "--restarted") && i + 1 < argc) { extern int emu_restarted; emu_restarted = atoi (argv[++i]); }
     else if (!strcmp (argv[i], "--log-call") && i + 1 < argc) { static u32 lc[16]; static int nlc; if (nlc < 16) lc[nlc++] = strtoul (argv[++i], 0, 16); }
@@ -1670,7 +1671,7 @@ int main (int argc, char **argv)
   { extern void hle_log_call (u32); for (int i = 1; i < argc; i++) if (!strcmp (argv[i], "--log-call") && i + 1 < argc) hle_log_call (strtoul (argv[i + 1], 0, 16)); }
   { extern void hle_dump_at (u32, const char *); for (int i = 1; i < argc; i++) if (!strcmp (argv[i], "--dump-at") && i + 2 < argc) hle_dump_at (atoi (argv[i + 1]), argv[i + 2]); }
   { extern void hle_input_load (const char *); for (int i = 1; i < argc; i++) if (!strcmp (argv[i], "--input") && i + 1 < argc) hle_input_load (argv[i + 1]); }
-  { extern const char *emu_line_in_path; extern void hle_input_live_init (void); if (emu_line_in_path) hle_input_live_init (); }
+  { extern const char *emu_line_in_path; extern int emu_kb_answers; extern void hle_input_live_init (void); if (emu_line_in_path || emu_kb_answers) hle_input_live_init (); }
   if (live_path) live_init (live_path, live_fork_ms);
   if (speed_ms) { char sp[700]; snprintf (sp, sizeof sp, "%s/speed.txt", emu_out_dir); speed_f = fopen (sp, "w"); speed_next = 0; }
   signal (SIGINT, on_sigint);

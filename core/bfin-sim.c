@@ -2671,7 +2671,11 @@ decode_ALU2op_0 (SIM_CPU *cpu, bu16 iw0)
   if (opc == 0)
     {
       TRACE_INSN (cpu, "R%i >>>= R%i;", dst, src);
-      SET_DREG (dst, ashiftrt (cpu, DREG (dst), DREG (src), 32));
+      /* the whole register is the count, unsigned; above 0x1F the result is 0 or 0xFFFFFFFF, the sign (the ADSP-BF70x
+	 Blackfin+ Programming Reference, Table 8-12, p. 8-111), with AZ, AN set or cleared and V cleared as for any
+	 count: ashiftrt by 32 gives that. The count was passed as an int, so 0x80000000 and above were negative
+	 counts; a unit (2026-12-01, a known-answer pack) gives the sign for 0x80000000, 0xFFFFFFC1, 0xFFFFFFFF */
+      SET_DREG (dst, ashiftrt (cpu, DREG (dst), DREG (src) <= 0x1F ? DREG (src) : 32, 32));
     }
   else if (opc == 1)
     {
@@ -2689,7 +2693,10 @@ decode_ALU2op_0 (SIM_CPU *cpu, bu16 iw0)
   else if (opc == 2)
     {
       TRACE_INSN (cpu, "R%i <<= R%i;", dst, src);
-      SET_DREG (dst, lshift (cpu, DREG (dst), DREG (src), 32, 0, 0));
+      /* the whole register is the count, unsigned; above 0x1F the result is 0 (Table 8-16, p. 8-120), AZ set, AN and V
+	 cleared: lshift by 32 gives that. As for >>>=, a count of 0x80000000 and above was negative (the value was
+	 left, or shifted by the count's low bits); a unit (2026-12-01, a known-answer pack) gives 0 */
+      SET_DREG (dst, lshift (cpu, DREG (dst), DREG (src) <= 0x1F ? DREG (src) : 32, 32, 0, 0));
     }
   else if (opc == 3)
     {

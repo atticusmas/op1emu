@@ -4,6 +4,9 @@
  *                                      ADSP-BF70x Blackfin+ Programming Reference (rev 1.0), apart from the core's code
  *   op1emu --self-test slots [N]       a slot's half-register load beside another write of the same register, and
  *                                      the firmware's pipelined loop built on it, through every engine
+ *   op1emu --self-test isa [N]         some forms of the instruction set (results and ASTAT) against models written
+ *                                      from the same reference, apart from the core's code, through the plain
+ *                                      decoder, the decoded cache and the block engine
  *   op1emu --rom-compare ROM [N]       each function of src/rom.c against the boot ROM's own code (the owner's capture
  *                                      of it, unit/capture/<date>/memory/rom.bin), N random inputs a function plus the
  *                                      edge cases; prints each function's mismatches
@@ -37,7 +40,10 @@ static u32 rnd32 (void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; r
      wants 2^63 in A1:0);
    - a 32-bit result of a fraction is the high word, rounded at bit 31 (RND_MOD 0: to even, 1: up) or truncated
      (T, TFU), saturated to the format; of an integer, saturated to 32 bits, or the low word with NS;
-   - A1:0 is 72 bits, saturated to the format (signed or mixed: -2^71 .. 2^71 - 1, unsigned: 0 .. 2^72 - 1);
+   - A1:0 is 72 bits, saturated to the format (signed or mixed: -2^71 .. 2^71 - 1, unsigned: 0 .. 2^72 - 1), but in
+     the NS modes (IS,NS, IU,NS) it wraps at 72 bits: a unit's answer (2026-12-01, a known-answer pack: one case,
+     A1:0 += in IS,NS; IU,NS and A1:0 =, -= take the same rule, not run there), where this model saturated it
+     before;
    - a pair takes the 64 bits (from a multiply: the product; from A1:0: saturated to 64 bits, the low 64 with NS:
      inferred, the reference does not spell out the 64-bit case). */
 static int m_signed (int mode) { return mode < 4; }
@@ -131,7 +137,10 @@ static int selftest_mult (void)
         if (op0 != 3) {
           i128 p = m_prod (mmod, x, y, 0);
           acc = op0 == 0 ? p : op0 == 1 ? acc + p : acc - p;
-          acc = sgn ? m_clamp (acc, -((i128) 1 << 71), ((i128) 1 << 71) - 1) : m_clamp (acc, 0, ((i128) 1 << 72) - 1);
+          if ((mmod & 7) == 3 || (mmod & 7) == 7)       /* NS: wraps at 72 bits */
+            acc = sgn ? (i128) ((unsigned __int128) acc << 56) >> 56 : acc & (((i128) 1 << 72) - 1);
+          else
+            acc = sgn ? m_clamp (acc, -((i128) 1 << 71), ((i128) 1 << 71) - 1) : m_clamp (acc, 0, ((i128) 1 << 72) - 1);
           eax0 = 0;
         }
         if (w0 && P) { u64 v = m_to64 (mmod, acc); er[dst & ~1] = (u32) v; er[dst | 1] = (u32) (v >> 32); }
@@ -710,30 +719,28 @@ static int selftest_slots (int rounds)
    (--no-jit) and the JIT. Each answer (R0, the other registers, AZ AN V VS) is checked against a model written here
    in unsigned arithmetic, so it holds whatever the compiler does with a signed overflow: GDB's RND12 code tests a
    sum's sign after an add that can overflow, which gcc without -fwrapv folds away (docs/PORTING.md). The model
-   follows GDB's code (core/bfin-sim.c), not the hardware: a check of the build, not of the instruction set. */
+   follows GDB's code (core/bfin-sim.c) for RND; for RND12 and RND20 it follows a unit's answer (2026-12-01, a
+   known-answer pack): the exact sum or difference, rounded (and for RND12 saturated to 16 bits). GDB's code, which
+   this model followed before, negated Rb in 32 bits (and for RND12 took -0x80000000 as 0x7fffffff): with Rb
+   0x80000000, Ra - Rb came out wrong (0x80000800 - 0x80000000 (RND12): 0, the unit 1; 0 - 0x80000000 (RND20):
+   0xf800, the unit 0x0800). */
 static u32 rn_asr (u32 v, int n) { return v & 0x80000000u ? ~(~v >> n) : v >> n; }
+static int64_t rn_asr64 (int64_t v, int n) { return v < 0 ? ~(~v >> n) : v >> n; }
 static void rn_model (int form, u32 a, u32 b, u32 *res16, int *ov)
 {
   u32 res;
-  if (form < 2) {                                        /* RND12, add (0) or subtract (1) */
-    if (form == 1) b = b == 0x80000000u ? 0x7fffffffu : 0u - b;
-    int s1 = a >> 31, s2 = b >> 31;
-    res = a + b;
-    int r1 = res >> 31;
-    res += 0x800;
-    int r2 = res >> 31;
-    u32 sr = rn_asr (res, 27);
-    if ((!(s1 ^ s2) && (s1 ^ r1)) || (!s1 && !s2 && r2) || (sr != 0 && sr != 0xffffffffu)) {
-      res = s1 && s2 ? 0x80000000u : !s1 && !s2 ? 0x7fffffffu : r1 ? 0x80000000u : 0x7fffffffu;
-      *ov = 1;
-    } else { *ov = 0; res <<= 4; }
-    res = rn_asr (res, 16);
-  } else if (form < 4) {                                 /* RND20, add (2) or subtract (3) */
-    if (form == 3) b = 0u - b;
-    res = rn_asr (a, 4) + rn_asr (b, 4) + (((a & 0xf) + (b & 0xf)) >> 4);
-    res += 0x8000;
-    res >>= 16;
-    *ov = 0;
+  if (form < 4) {                                        /* RND12 + (0), - (1); RND20 + (2), - (3) */
+    int64_t t = form & 1 ? (int64_t) (int32_t) a - (int32_t) b : (int64_t) (int32_t) a + (int32_t) b;
+    if (form < 2) {
+      t = rn_asr64 (t + 0x800, 12);
+      *ov = t > 0x7fff || t < -0x8000;
+      if (t > 0x7fff) t = 0x7fff;
+      else if (t < -0x8000) t = -0x8000;
+    } else {
+      t = rn_asr64 (t + 0x80000, 20);
+      *ov = 0;
+    }
+    res = (u32) t & 0xffff;
   } else {                                               /* RND */
     int sb = a >> 31;
     res = a + 0x8000;
@@ -824,6 +831,624 @@ static int selftest_rnd (void)
   return bad != 0;
 }
 
+/* ------------------------------------------------------------------ the instruction set against the reference
+   op1emu --self-test isa [N]
+
+   Some forms of the instruction set, each against a model written here from the ADSP-BF70x Blackfin+ Programming
+   Reference (rev 1.0), not from the core's code: the registers, A0 and A1, and ASTAT, from edge values and N random
+   inputs a form (default 3000), through the plain decoder, the decoded cache and the block engine (the JIT is
+   compared with the interpreter by --self-test jit). The pages each model follows. Where the reference is silent or
+   was read wrong, a rule rests on a unit's answer instead (one unit, one run of a known-answer pack, 2026-12-01):
+   those rules are marked [unit] below.
+     mult32   Rd = Rs * Rt, Rd+1:Rd = Rs * Rt, A1:0 = / += / -= Rs * Rt, and with a move to Rd or Rd+1:Rd: "Mult32"
+              (pp. 8-85, 8-86), "Mac32" and "Mac32WithMv" (pp. 8-72 .. 8-75), Table 2-10 (p. 2-30): V for a
+              register result, AV0 for A1:0; Table 2-18 (p. 2-47): V and AV0 report an overflow (the result's true
+              value outside the destination's range, saturated; on a unit an (IS,NS) pair read and A1:0 += that
+              wrap set no V or AV0), VS and AV0S stay set. Only the results (the registers, A0 and A1) are compared
+              for now, not these flags (V, V_COPY, VS, AV0, AV0S): the core's 32 x 32 multiplies do not write them
+              yet (docs/GAPS.md, A10). Setting them in the core alone would make the JIT's own code for
+              Rd = Rs * Rt (T) and (IS,NS) disagree with the interpreter, so a follow-up changes both and compares
+              the flags here again.
+              [unit] A1:0 in the NS modes (IS,NS, IU,NS) wraps at 72 bits, not saturated (the unit ran A1:0 += in
+              IS,NS; IU,NS and A1:0 =, -= take the same rule, not run there); an A1:0 form leaves A0.X 0;
+              0x80000000 * 0x80000000 (signed fraction) into A1:0 is 2^63, not saturated.
+     mult16   Rd.L = Rs.x * Rt.x and Rd.L = (A0 = / += Rs.x * Rt.x) in the modes default, FU, IS, IU, T, TFU, S2RND,
+              ISS2, IH: "MAC Instruction Options" (pp. 2-31, 2-32), Tables 2-4 and 2-5 (p. 2-11), "Rounding MAC
+              Results", "Biased Rounding", Table 2-7 (pp. 2-12 .. 2-14), "Mult16" (p. 8-84), "Mac16WithMv" (p.
+              8-71): RND_MOD 0 rounds a tie to even, 1 up, but not in IS, IU, ISS2, T, TFU; (IH) saturates A0 at 32
+              bits (AV0), then rounds; Table 2-10 for the flags (V: the true value's overflow, as for mult32)
+     macpair  Rd+1 = (A1 = ...), Rd = (A0 = ...) with P: the pair must be R1:0, R3:2, R5:4 or R7:6 ("Dual 16-bit MAC
+              Operations", p. 2-29); an odd Rd is refused
+     neg/abs  Rd = -Rs (S) and (NS): "Neg32" (pp. 8-42, 8-43); the 16-bit Rd = -Rs: Table 2-9 (p. 2-21), its AC0 the
+              carry of 0 - Rs; Rd = ABS Rs: "Abs32" (p. 8-38). [unit] The 32-bit Rd = -Rs sets AC0 the same way (set
+              when Rs is 0, cleared otherwise; Table 2-9 marks it, the Neg32 page does not; the unit ran (NS))
+     addc     Rd = Rs + Rt + AC0 and Rd = Rs - Rt + AC0 - 1, (S) and (NS): "AddSubAC0" (pp. 8-10, 8-11)
+     add/sub, logic   Rd = Rs + Rt, Rs - Rt (32-bit, (S) and (NS); 16-bit), &, |, ^, ~: Table 2-9 (pp. 2-19 .. 2-21)
+     shifts   Rd >>= Rs, <<= Rs, >>>= Rs and by an immediate: Table 2-11 (pp. 2-38 .. 2-40), "Register Shifts" (p.
+              2-34), Tables 8-12 (p. 8-111) and 8-16 (p. 8-120): the whole register is the count, unsigned; above
+              0x1F the result is 0, or the sign for >>>= (a unit agrees, counts 0x20 .. 0xFFFFFFFF)
+     ptr2op   P = P << 1 and the other Ptr2op forms but BREV: "LShiftPtr" (p. 8-101), the Ptr2op opcode table
+     deposit  DEPOSIT (Rb, Rf) and (X), L 0 .. 16: "Shift_Deposit" (pp. 8-24, 8-25) with its boundary cases (L 0 and p
+              above 0 sign-extends Rb's bits below p); L 17 .. 31, outside the reference's range: as L 16 (the core's
+              choice, so that no shift count is negative)
+     circ     I += M, I -= M with L 0 and not 0: "Automatic Circular Addressing" (p. 1-12), "Addressing Circular
+              Buffers" (pp. 6-8, 6-9), inside the reference's criteria (L < 2^31, |M| < L, I in the buffer), for
+              a buffer that ends at or below 2^32 (B + L <= 2^32)
+     accdual  Rd = A1 + A0, Re = A1 - A0 and A0 + A1, A0 - A1, (S) and (NS): Table 2-9 (V, VS) and the results
+     acc32    A0 += A1 (W32), A0 -= A1 (W32): "AddSubAcc" (p. 8-13): "signed saturate the result at 32 bits, sign
+              extended"; AV0 when it saturates, AV0S with it (Table 2-18); AZ, AN from A0 (a unit agrees)
+     rnd12/20 Rd.L/H = Rs +/- Rt (RND12), (RND20): "AddSubRnd12", "AddSubRnd20" (pp. 8-207, 8-208): the exact sum
+              or difference, rounded up at a tie (biased), RND12 saturated to 16 bits (V, VS), RND20 V cleared;
+              AZ, AN from the 16-bit result. [unit] Rt 0x80000000 with - (the reference does not single it out)
+   Not compared yet (the core does not follow the reference there; see mult32 above): the 32 x 32 multiplies' V,
+   V_COPY, VS, AV0 and AV0S.
+   Left out (the reference is unclear: docs/GAPS.md, A10): 0x8000 * 0x8000 (signed fraction) into A0 in mult16 (a
+   unit gives A0 00:80000000 with no flag, as the core; the extract to a register half after it was not run there),
+   AV1 beside a MAC0 form, AC0 after the add with carry and after A0 += A1 (W32) and A0 -= A1 (W32), AZ AN AC0 AC1 of
+   the dual accumulator form; a circular buffer across 2^32 (B + L above 2^32: GDB's formula is kept).  */
+enum { I_AZ = 1 << 0, I_AN = 1 << 1, I_AC0C = 1 << 2, I_VC = 1 << 3, I_CC = 1 << 5, I_AQ = 1 << 6, I_RND = 1 << 8,
+       I_AC0 = 1 << 12, I_AC1 = 1 << 13, I_AV0 = 1 << 16, I_AV0S = 1 << 17, I_AV1 = 1 << 18, I_AV1S = 1 << 19,
+       I_V = 1 << 24, I_VS = 1 << 25 };
+struct is_st { u32 r[8], p[6], i[4], m[4], b[4], l[4], a0x, a0w, a1x, a1w, astat; int ex; };
+static void is_v (struct is_st *s, int v) { s->astat &= ~(I_V | I_VC); if (v) s->astat |= I_V | I_VC | I_VS; }
+static void is_av0 (struct is_st *s, int v) { s->astat &= ~I_AV0; if (v) s->astat |= I_AV0 | I_AV0S; }
+static void is_av1 (struct is_st *s, int v) { s->astat &= ~I_AV1; if (v) s->astat |= I_AV1 | I_AV1S; }
+static void is_nz (struct is_st *s, u32 x) { s->astat &= ~(I_AZ | I_AN); s->astat |= (x == 0 ? I_AZ : 0) | (x >> 31 ? I_AN : 0); }
+static void is_ac0 (struct is_st *s, int c) { s->astat &= ~(I_AC0 | I_AC0C); if (c) s->astat |= I_AC0 | I_AC0C; }
+static int is_in (i128 v, int sgn, int bits) { return sgn ? v >= -((i128) 1 << (bits - 1)) && v <= ((i128) 1 << (bits - 1)) - 1 : v >= 0 && v <= ((i128) 1 << bits) - 1; }
+static i128 is_clamp (i128 v, int sgn, int bits)
+{
+  i128 lo = sgn ? -((i128) 1 << (bits - 1)) : 0, hi = sgn ? ((i128) 1 << (bits - 1)) - 1 : ((i128) 1 << bits) - 1;
+  return v < lo ? lo : v > hi ? hi : v;
+}
+/* v rounded to a multiple of 2^n, divided by 2^n: a tie to even (RND_MOD 0) or up (RND_MOD 1); or truncated */
+static i128 is_rnd (i128 v, int n, int trunc, int rnd_mod)
+{
+  i128 q = v >> n, r = v - (q << n), half = (i128) 1 << (n - 1);
+  if (!trunc && (r > half || (r == half && (rnd_mod || (q & 1)))))
+    q++;
+  return q;
+}
+
+static const u32 is_edge[] = { 0, 1, 2, 3, 0x7fffffff, 0x80000000, 0x80000001, 0xffffffff, 0xfffffffe, 0x40000000,
+                               0xc0000000, 0x00008000, 0x00007fff, 0x0000ffff, 0x00010000, 0xffff8000, 0x7fff8000,
+                               0x80008000, 0x7ffe8000, 0x00018000, 0x12345678, 0x3fffffff };
+enum { IS_NE = sizeof is_edge / sizeof is_edge[0] };
+/* (one call of rnd32 an expression, or sequenced: the same cases from every compiler) */
+static u32 is_r32 (void) { u32 h = rnd32 () << 16; return h ^ rnd32 (); }
+static u32 is_val (int k)
+{
+  if (k < IS_NE) return is_edge[k];
+  u32 a, b;
+  switch (rnd32 () % 5) {
+    case 0: a = is_edge[rnd32 () % IS_NE]; b = rnd32 () % 9; return a + b - 4;
+    case 1: return rnd32 () & 0xffff;
+    case 2: a = (u32) (int32_t) (int16_t) rnd32 (); b = rnd32 () % 17; return a << b;
+    default: return is_r32 ();
+  }
+}
+static void is_rand (struct is_st *s)
+{
+  memset (s, 0, sizeof *s);
+  for (int k = 0; k < 8; k++) s->r[k] = is_r32 ();
+  for (int k = 0; k < 6; k++) s->p[k] = is_r32 ();
+  for (int k = 0; k < 4; k++) { s->i[k] = rnd32 (); s->m[k] = rnd32 (); s->b[k] = rnd32 (); s->l[k] = 0; }
+  s->a0x = rnd32 () & 0xff; s->a0w = is_r32 (); s->a1x = rnd32 () & 0xff; s->a1w = is_r32 ();
+  u32 a = is_r32 () & (I_AZ | I_AN | I_CC | I_AQ | I_RND | I_AC0 | I_AC1 | I_AV0 | I_AV0S | I_AV1 | I_AV1S | I_V | I_VS);
+  if (a & I_AC0) a |= I_AC0C;
+  if (a & I_V) a |= I_VC;
+  s->astat = a;
+}
+
+#define IS_CODE 0x80108000u
+static const char *const is_eng[3] = { "plain", "cached", "block engine" };
+static long is_plainpath;
+static void is_exec (int e, const u16 *w, int nw, const struct is_st *in, struct is_st *out)
+{
+  for (int k = 0; k < nw; k++) mem_write16 (IS_CODE + 2 * k, w[k]);
+  mem_write16 (IS_CODE + 2 * nw, 0x2000);              /* JUMP.S 0: to itself */
+  memset (&cpu->state, 0, sizeof cpu->state);
+  cec.ipend = IVG15_B;
+  for (int k = 0; k < 8; k++) DREG (k) = in->r[k];
+  for (int k = 0; k < 6; k++) PREG (k) = in->p[k];
+  for (int k = 0; k < 4; k++) { IREG (k) = in->i[k]; MREG (k) = in->m[k]; BREG (k) = in->b[k]; LREG (k) = in->l[k]; }
+  AXREG (0) = in->a0x; AWREG (0) = in->a0w; AXREG (1) = in->a1x; AWREG (1) = in->a1w;
+  SET_ASTAT (in->astat);
+  PCREG = IS_CODE;
+  int ex = 0;
+  emu_dcache = e != 0; emu_jit = 0;
+  if (e < 2) ex = emu_step_one ();
+  else {
+    bfin_fast_flush ();
+    for (int g = 0; g < 8 && !ex; g++) {
+      emu_insns = 0x10000 - 3;                          /* back after a few instructions: the 65536th */
+      int q = emu_guard (sl_go, 0);
+      if (q || sl_ret == 2) { ex = 1; break; }
+      if (sl_ret == 0) break;
+      is_plainpath++; ex = emu_step_one ();
+    }
+  }
+  for (int k = 0; k < 8; k++) out->r[k] = DREG (k);
+  for (int k = 0; k < 6; k++) out->p[k] = PREG (k);
+  for (int k = 0; k < 4; k++) { out->i[k] = IREG (k); out->m[k] = MREG (k); out->b[k] = BREG (k); out->l[k] = LREG (k); }
+  out->a0x = AXREG (0) & 0xff; out->a0w = AWREG (0); out->a1x = AXREG (1) & 0xff; out->a1w = AWREG (1);
+  out->astat = ASTAT;
+  out->ex = ex || PCREG != IS_CODE + 2 * nw;
+}
+
+/* the forms' counts */
+#define IS_NF 24
+static struct { const char *name; long n, bad[3]; } is_form[IS_NF];
+static int is_nf, is_cur, is_shown;
+static void is_begin (const char *name) { is_cur = is_nf++; is_form[is_cur].name = name; }
+/* runs one case in each engine and compares it with the model's state: all of it, but the ASTAT bits in amask and,
+   with no_a0x, A0.X; an exception expected (want->ex): only that */
+static void is_check (const u16 *w, int nw, const struct is_st *in, const struct is_st *want, u32 amask, int no_a0x)
+{
+  for (int e = 0; e < 3; e++) {
+    struct is_st out;
+    is_exec (e, w, nw, in, &out);
+    int ok = out.ex == want->ex;
+    if (ok && !want->ex) {
+      ok = !memcmp (out.r, want->r, sizeof out.r) && !memcmp (out.p, want->p, sizeof out.p) && !memcmp (out.i, want->i, sizeof out.i)
+           && !memcmp (out.m, want->m, sizeof out.m) && !memcmp (out.b, want->b, sizeof out.b) && !memcmp (out.l, want->l, sizeof out.l)
+           && out.a0w == want->a0w && out.a1w == want->a1w && out.a1x == (want->a1x & 0xff) && (no_a0x || out.a0x == (want->a0x & 0xff))
+           && (out.astat & ~amask) == (want->astat & ~amask);
+    }
+    is_form[is_cur].n++;
+    if (ok) continue;
+    is_form[is_cur].bad[e]++;
+    if (is_form[is_cur].bad[0] + is_form[is_cur].bad[1] + is_form[is_cur].bad[2] > 2 || is_shown >= 60) continue;
+    is_shown++;
+    printf ("FAIL %s, %s: %04x %04x", is_form[is_cur].name, is_eng[e], w[0], nw > 1 ? w[1] : 0);
+    printf ("  in R0-R7 %08x %08x %08x %08x %08x %08x %08x %08x A0 %02x:%08x A1 %02x:%08x ASTAT %08x\n", in->r[0], in->r[1],
+            in->r[2], in->r[3], in->r[4], in->r[5], in->r[6], in->r[7], in->a0x, in->a0w, in->a1x, in->a1w, in->astat);
+    if (out.ex != want->ex) { printf ("   exception: core %d, model %d\n", out.ex, want->ex); continue; }
+    for (int k = 0; k < 8; k++) if (out.r[k] != want->r[k]) printf ("   R%d core %08x model %08x\n", k, out.r[k], want->r[k]);
+    for (int k = 0; k < 6; k++) if (out.p[k] != want->p[k]) printf ("   P%d core %08x model %08x\n", k, out.p[k], want->p[k]);
+    for (int k = 0; k < 4; k++) if (out.i[k] != want->i[k]) printf ("   I%d core %08x model %08x (B %08x L %08x M %08x)\n", k, out.i[k], want->i[k], in->b[k], in->l[k], in->m[(k + 1) & 3]);
+    if (out.a0w != want->a0w || out.a1w != want->a1w || out.a1x != (want->a1x & 0xff) || (!no_a0x && out.a0x != (want->a0x & 0xff)))
+      printf ("   A0 core %02x:%08x model %02x:%08x  A1 core %02x:%08x model %02x:%08x\n", out.a0x, out.a0w, want->a0x & 0xff,
+              want->a0w, out.a1x, out.a1w, want->a1x & 0xff, want->a1w);
+    if ((out.astat & ~amask) != (want->astat & ~amask))
+      printf ("   ASTAT core %08x model %08x (differ %08x; AZ 0, AN 1, AC0 12, AV0 16, AV0S 17, V 24, VS 25)\n", out.astat & ~amask,
+              want->astat & ~amask, (out.astat ^ want->astat) & ~amask);
+  }
+}
+
+/* mult32: the 32 x 32 multiplies (the encoding as --self-test mult's) */
+static void is_mult32 (int n)
+{
+  is_begin ("mult32");
+  const u32 amask = I_V | I_VC | I_VS | I_AV0 | I_AV0S;   /* the flags: not compared yet (the core does not write them) */
+  static const u32 accs[][3] = { { 0, 0, 0 }, { 0, 0x12345678, 0x9abcdef0 }, { 0xff, 0xedcba987, 0x65432110 },
+                                 { 0x7f, 0xffffffff, 0xfffffff0 }, { 0x80, 0, 0x10 }, { 0xff, 0xffffffff, 0xfffffff0 },
+                                 { 0x00, 0x80000000, 0 }, { 0x7f, 0xffffffff, 0x7fffffff } };
+  for (int mmod = 0; mmod < 12; mmod++)
+  for (int MM = 0; MM < 2; MM++)
+  for (int P = 0; P < 2; P++)
+  for (int op0 = 0; op0 < 4; op0++)
+  for (int w0 = 0; w0 < 2; w0++) {
+    if (MM && (op0 || !w0)) continue;
+    if (!MM && op0 == 3 && !w0) continue;
+    int m = mmod >> 3, mode = mmod & 7;
+    int sgn = mode < 4 || m, frac = mode == 0 || mode == 1 || mode == 4 || mode == 5;
+    int trunc = mode == 1 || mode == 5, ns = mode == 3 || mode == 7;
+    for (int k = 0; k < 12 * 12 + n / 16; k++) {
+      struct is_st in, want;
+      is_rand (&in);
+      u32 x = k < 144 ? is_edge[k / 12] : is_val (IS_NE + k), y = k < 144 ? is_edge[k % 12] : is_val (IS_NE + k);
+      int sh = frac && mode < 4 && !m;                    /* a signed fraction: 2.62 shifted to 1.63 (Table 2-4) */
+      int dst = P ? 2 * (rnd32 () % 4) : rnd32 () % 8, src0 = 1, src1 = 6;
+      const u32 *ac = accs[rnd32 () % (sizeof accs / sizeof accs[0])];
+      in.r[src0] = x; in.r[src1] = y; in.a1x = ac[0]; in.a1w = ac[1]; in.a0w = ac[2];
+      u16 w[2] = { (u16) (0xc201 | mmod << 5 | MM << 4 | P << 3), (u16) (w0 << 13 | op0 << 11 | dst << 6 | src0 << 3 | src1) };
+      want = in;
+      int rm = !!(in.astat & I_RND);
+      i128 a = mode < 4 ? (i128) (int32_t) x : (i128) x, b = mode < 4 && !m ? (i128) (int32_t) y : (i128) y;
+      i128 p = a * b * (sh ? 2 : 1);
+      i128 v = p;                                         /* what a register takes */
+      if (!MM) {
+        i128 acc = ((i128) (sgn ? (i128) (int8_t) in.a1x : (i128) (u8) in.a1x) << 64) | ((i128) in.a1w << 32) | in.a0w;
+        if (op0 != 3) {
+          acc = op0 == 0 ? p : op0 == 1 ? acc + p : acc - p;
+          is_av0 (&want, !is_in (acc, sgn, 72));
+          acc = ns ? (sgn ? (i128) ((unsigned __int128) acc << 56) >> 56 : acc & (((i128) 1 << 72) - 1))   /* NS: wraps */
+                   : is_clamp (acc, sgn, 72);
+          want.a0w = (u32) acc; want.a1w = (u32) (acc >> 32); want.a1x = (u32) (acc >> 64) & 0xff; want.a0x = 0;
+        }
+        v = acc;
+      }
+      if (MM || w0) {
+        if (P) {
+          is_v (&want, !is_in (v, sgn, 64));
+          u64 r = ns ? (u64) v : (u64) is_clamp (v, sgn, 64);
+          want.r[dst] = (u32) r; want.r[dst + 1] = (u32) (r >> 32);
+        } else {
+          i128 q = frac ? is_rnd (v, 32, trunc, rm) : v;
+          is_v (&want, !is_in (q, sgn, 32));
+          want.r[dst] = ns ? (u32) q : (u32) is_clamp (q, sgn, 32);
+        }
+      }
+      is_check (w, 2, &in, &want, amask, 0);
+    }
+  }
+}
+
+/* mult16: Rd.L = Rs.x * Rt.x (dsp32mult) and Rd.L = (A0 = / += Rs.x * Rt.x) (dsp32mac), MAC0 */
+static void is_mult16 (int n)
+{
+  static const int modes[] = { 0, 1, 2, 4, 6, 8, 9, 11, 12 };   /* default, S2RND, T, FU, TFU, IS, ISS2, IH, IU */
+  is_begin ("mult16");
+  for (int form = 0; form < 3; form++)                         /* 0 the multiply, 1 A0 =, 2 A0 += */
+  for (unsigned mi = 0; mi < sizeof modes / sizeof modes[0]; mi++)
+  for (int k = 0; k < 400 + n / 4; k++) {
+    int mmod = modes[mi];
+    int uns = mmod == 4 || mmod == 6 || mmod == 12, sh = mmod == 0 || mmod == 1 || mmod == 2;
+    struct is_st in, want;
+    is_rand (&in);
+    int h0 = rnd32 () & 1, h1 = rnd32 () & 1, dst = rnd32 () % 8, src0 = 2, src1 = 5;
+    u32 x = is_val (k < IS_NE ? k : IS_NE + k), y = is_val (k < IS_NE ? (k * 7) % IS_NE : IS_NE + k);
+    if (k % 4 == 1) { u32 t = (rnd32 () & 0x7fff) | 0x4000; x = t << 16 | t; y = 0x00020002 | (rnd32 () % 2) << 31; }   /* ties */
+    in.r[src0] = x; in.r[src1] = y;
+    int32_t a = (int32_t) ((h0 ? x >> 16 : x) & 0xffff), b = (int32_t) ((h1 ? y >> 16 : y) & 0xffff);
+    if (!uns) { a = (int16_t) a; b = (int16_t) b; }
+    if (form && sh && a == -32768 && b == -32768) continue;   /* 0x8000 * 0x8000 into A0: not modelled */
+    int64_t p = (int64_t) a * b * (sh ? 2 : 1);
+    if (form && in.a0w == 0x80000000) in.a0w = 0;
+    in.a0x = uns ? 0 : in.a0w >> 31 ? 0xff : 0;              /* A0 within 32 bits (no 40-bit saturation here) */
+    want = in;
+    int64_t v = p, vs = p;                                   /* the true value, and what is extracted */
+    if (form) {
+      int64_t acc = uns ? (int64_t) in.a0w : (int64_t) (int32_t) in.a0w;
+      v = vs = form == 1 ? p : acc + p;
+      int aov = 0;
+      if (mmod == 11) { aov = !is_in (v, 1, 32); vs = (int64_t) is_clamp (v, 1, 32); }   /* IH: A0 saturated at 32 bits */
+      want.a0w = (u32) vs; want.a0x = (u32) (vs >> 32) & 0xff;
+      is_av0 (&want, aov);
+    }
+    int rm = !!(in.astat & I_RND);
+    i128 q, qt;
+    switch (mmod) {
+      case 0: case 4: case 11: q = is_rnd (vs, 16, 0, rm); qt = is_rnd (v, 16, 0, rm); break;   /* default, FU, IH */
+      case 1: q = qt = is_rnd ((i128) v * 2, 16, 0, rm); break;                 /* S2RND */
+      case 2: case 6: q = qt = is_rnd (v, 16, 1, rm); break;                    /* T, TFU */
+      case 9: q = qt = (i128) v * 2; break;                                     /* ISS2 */
+      default: q = qt = v;                                                      /* IS, IU */
+    }
+    is_v (&want, !is_in (qt, !uns, 16));
+    want.r[dst] = (in.r[dst] & 0xffff0000u) | ((u32) is_clamp (q, !uns, 16) & 0xffff);
+    u16 w[2];
+    if (!form) { w[0] = 0xc200 | mmod << 5; w[1] = 1 << 13 | h0 << 10 | h1 << 9 | dst << 6 | src0 << 3 | src1; }
+    else { w[0] = 0xc003 | mmod << 5; w[1] = 1 << 13 | (form - 1) << 11 | h0 << 10 | h1 << 9 | dst << 6 | src0 << 3 | src1; }
+    is_check (w, 2, &in, &want, form ? I_AV1 | I_AV1S : 0, 0);
+  }
+}
+
+/* macpair: Rd+1 = (A1 = Rs.L * Rt.L), Rd = (A0 = Rs.L * Rt.L) with P (default and IS): even Rd runs, odd is refused */
+static void is_macpair (int n)
+{
+  is_begin ("macpair");
+  for (int mmod = 0; mmod <= 8; mmod += 8)
+  for (int ws = 1; ws < 4; ws++)                          /* bit 0: w0 (MAC0 writes), bit 1: w1 */
+  for (int dst = 0; dst < 8; dst++)
+  for (int k = 0; k < 20 + n / 100; k++) {
+    int w0 = ws & 1, w1 = ws >> 1, op0 = w0 ? 0 : 3, op1 = w1 ? 0 : 3, src0 = 3, src1 = 4;
+    struct is_st in, want;
+    is_rand (&in);
+    u32 x = is_val (IS_NE + k), y = is_val (IS_NE + k + 1);
+    if ((int16_t) x == -32768 && (int16_t) y == -32768) y ^= 1;
+    in.r[src0] = x; in.r[src1] = y;
+    want = in;
+    int64_t pr = (int64_t) (int16_t) x * (int16_t) y * (mmod ? 1 : 2);
+    if (dst & 1) want.ex = 1;
+    else {
+      if (w1) { want.r[dst + 1] = (u32) pr; want.a1w = (u32) pr; want.a1x = pr < 0 ? 0xff : 0; is_av1 (&want, 0); }
+      if (w0) { want.r[dst] = (u32) pr; want.a0w = (u32) pr; want.a0x = pr < 0 ? 0xff : 0; is_av0 (&want, 0); }
+      is_v (&want, 0);
+    }
+    u16 w[2] = { (u16) (0xc000 | mmod << 5 | 1 << 3 | w1 << 2 | op1), (u16) (w0 << 13 | op0 << 11 | dst << 6 | src0 << 3 | src1) };
+    is_check (w, 2, &in, &want, 0, 0);
+  }
+}
+
+/* neg/abs: Rd = -Rs (S), (NS) (dsp32alu), Rd = -Rs (ALU2op), Rd = ABS Rs */
+static void is_negabs (int n)
+{
+  is_begin ("neg/abs");
+  for (int form = 0; form < 4; form++)                    /* 0 -Rs (NS), 1 -Rs (S), 2 the 16-bit -Rs, 3 ABS */
+  for (int k = 0; k < IS_NE + n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    int src = rnd32 () % 8, dst = rnd32 () % 8;
+    u32 x = is_val (k);
+    in.r[src] = x;
+    want = in;
+    u32 r;
+    if (form < 2) { r = x == 0x80000000 ? (form ? 0x7fffffff : 0x80000000) : 0u - x; is_v (&want, x == 0x80000000); is_ac0 (&want, x == 0); }
+    else if (form == 2) { r = 0u - x; is_v (&want, x == 0x80000000); is_ac0 (&want, x == 0); }
+    else { r = x == 0x80000000 ? 0x7fffffff : x >> 31 ? 0u - x : x; is_v (&want, x == 0x80000000); }
+    is_nz (&want, r);
+    want.r[dst] = r;
+    u16 w[2];
+    int nw = 2;
+    if (form < 2) { w[0] = 0xc407; w[1] = 3 << 14 | form << 13 | dst << 9 | src << 3; }
+    else if (form == 2) { w[0] = 0x4000 | 14 << 6 | src << 3 | dst; nw = 1; }
+    else { w[0] = 0xc407; w[1] = 2 << 14 | dst << 9 | src << 3; }
+    is_check (w, nw, &in, &want, 0, 0);
+  }
+}
+
+/* addc: Rd = Rs + Rt + AC0, Rd = Rs - Rt + AC0 - 1, (S) and (NS) */
+static void is_addc (int n)
+{
+  is_begin ("addc");
+  for (int aop = 0; aop < 2; aop++)
+  for (int s = 0; s < 2; s++)
+  for (int k = 0; k < IS_NE * IS_NE + n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    int src0 = rnd32 () % 8, src1 = rnd32 () % 8, dst = rnd32 () % 8;
+    u32 x = k < IS_NE * IS_NE ? is_edge[k / IS_NE] : is_val (IS_NE + k), y = k < IS_NE * IS_NE ? is_edge[k % IS_NE] : is_val (IS_NE + k);
+    in.r[src0] = x; in.r[src1] = y;
+    x = in.r[src0]; y = in.r[src1];
+    want = in;
+    int c = !!(in.astat & I_AC0);
+    int64_t t = aop == 0 ? (int64_t) (int32_t) x + (int32_t) y + c : (int64_t) (int32_t) x - (int32_t) y + c - 1;
+    int ovf = !is_in (t, 1, 32);
+    u32 r = s && ovf ? (t < 0 ? 0x80000000 : 0x7fffffff) : (u32) t;
+    is_v (&want, ovf); is_nz (&want, r);
+    want.r[dst] = r;
+    u16 w[2] = { 0xc419, (u16) (aop << 14 | s << 13 | dst << 9 | src0 << 3 | src1) };
+    is_check (w, 2, &in, &want, I_AC0 | I_AC0C, 0);
+  }
+}
+
+/* add/sub, logic: Rd = Rs + Rt, Rs - Rt (dsp32alu (S), (NS); COMP3op), Rs & | ^ Rt, ~Rs */
+static void is_alu (int n)
+{
+  is_begin ("add/sub");
+  for (int form = 0; form < 6; form++)                    /* 0 + (NS), 1 + (S), 2 - (NS), 3 - (S), 4 16-bit +, 5 16-bit - */
+  for (int k = 0; k < IS_NE * IS_NE + n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    int src0 = rnd32 () % 8, src1 = rnd32 () % 8, dst = rnd32 () % 8;
+    in.r[src0] = k < IS_NE * IS_NE ? is_edge[k / IS_NE] : is_val (IS_NE + k);
+    in.r[src1] = k < IS_NE * IS_NE ? is_edge[k % IS_NE] : is_val (IS_NE + k);
+    u32 x = in.r[src0], y = in.r[src1];
+    want = in;
+    int sub = form == 2 || form == 3 || form == 5, sat = form == 1 || form == 3;
+    int64_t t = sub ? (int64_t) (int32_t) x - (int32_t) y : (int64_t) (int32_t) x + (int32_t) y;
+    int ovf = !is_in (t, 1, 32);
+    u32 r = sat && ovf ? (t < 0 ? 0x80000000 : 0x7fffffff) : (u32) t;
+    is_v (&want, ovf); is_nz (&want, r);
+    is_ac0 (&want, sub ? x >= y : (u64) x + y > 0xffffffffu);
+    want.r[dst] = r;
+    u16 w[2];
+    int nw = 2;
+    if (form < 4) { w[0] = 0xc404; w[1] = sub << 14 | sat << 13 | dst << 9 | src0 << 3 | src1; }
+    else { w[0] = 0x5000 | (form - 4) << 9 | dst << 6 | src1 << 3 | src0; nw = 1; }
+    is_check (w, nw, &in, &want, 0, 0);
+  }
+  is_begin ("logic");
+  for (int opc = 2; opc < 6; opc++)                       /* &, |, ^ (COMP3op), ~ (ALU2op) */
+  for (int k = 0; k < IS_NE + n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    int src0 = rnd32 () % 8, src1 = rnd32 () % 8, dst = rnd32 () % 8;
+    in.r[src0] = is_val (k); in.r[src1] = is_val (IS_NE + k);
+    u32 x = in.r[src0], y = in.r[src1];
+    want = in;
+    u32 r = opc == 2 ? x & y : opc == 3 ? x | y : opc == 4 ? x ^ y : ~x;
+    is_nz (&want, r); is_ac0 (&want, 0); want.astat &= ~(I_V | I_VC);
+    want.r[dst] = r;
+    u16 w[1] = { (u16) (opc < 5 ? 0x5000 | opc << 9 | dst << 6 | src1 << 3 | src0 : 0x4000 | 15 << 6 | src0 << 3 | dst) };
+    is_check (w, 1, &in, &want, 0, 0);
+  }
+}
+
+/* shifts: Rd >>>= Rs, >>= Rs, <<= Rs (ALU2op) and by uimm5 (LOGI2op) */
+static void is_shifts (int n)
+{
+  static const u32 big[] = { 32, 33, 63, 64, 0x100, 0x10000, 0x7fffffff, 0x80000000, 0x80000001, 0xffffffe0, 0xffffffff };
+  is_begin ("shifts");
+  for (int form = 0; form < 6; form++)                    /* 0 >>>= R, 1 >>= R, 2 <<= R, 3 >>>= imm, 4 >>= imm, 5 <<= imm */
+  for (int k = 0; k < 400 + n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    int src = rnd32 () % 8, dst = (src + 1 + rnd32 () % 7) % 8;
+    u32 c = k % 3 == 0 ? big[rnd32 () % (sizeof big / sizeof big[0])] : rnd32 () % 32;
+    if (form >= 3) c &= 31;
+    u32 x = is_val (k);
+    if (form < 3) in.r[src] = c;
+    in.r[dst] = x;
+    want = in;
+    int op = form % 3;
+    u32 r = op == 0 ? (c > 31 ? (x >> 31 ? 0xffffffff : 0) : (u32) ((int32_t) x >> c))
+          : op == 1 ? (c > 31 ? 0 : x >> c) : (c > 31 ? 0 : x << c);
+    is_nz (&want, r); want.astat &= ~(I_V | I_VC);
+    want.r[dst] = r;
+    u16 w[1] = { (u16) (form < 3 ? 0x4000 | op << 6 | src << 3 | dst : 0x4800 | (5 + op) << 8 | c << 3 | dst) };
+    is_check (w, 1, &in, &want, 0, 0);
+  }
+}
+
+/* ptr2op: Pd -= Ps, Pd = Ps << 2, << 1, >> 2, >> 1, (Pd + Ps) << 1, << 2 */
+static void is_ptr2op (int n)
+{
+  is_begin ("ptr2op");
+  for (int opc = 0; opc < 8; opc++)
+  for (int k = 0; k < IS_NE + n / 4; k++) {
+    if (opc == 5) continue;                               /* (BREV: not here) */
+    struct is_st in, want;
+    is_rand (&in);
+    int src = rnd32 () % 6, dst = rnd32 () % 6;
+    in.p[src] = is_val (k);
+    u32 s = in.p[src], d = in.p[dst];
+    want = in;
+    want.p[dst] = opc == 0 ? d - s : opc == 1 ? s << 2 : opc == 2 ? s << 1 : opc == 3 ? s >> 2 : opc == 4 ? s >> 1
+                : opc == 6 ? (d + s) << 1 : (d + s) << 2;
+    u16 w[1] = { (u16) (0x4400 | opc << 6 | src << 3 | dst) };
+    is_check (w, 1, &in, &want, 0, 0);
+  }
+}
+
+/* deposit: DEPOSIT (Rb, Rf), (X) */
+static void is_deposit (int n)
+{
+  is_begin ("deposit");
+  for (int x = 0; x < 2; x++)
+  for (int k = 0; k < 2000 + n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    int src0 = rnd32 () % 8, src1 = rnd32 () % 8, dst = rnd32 () % 8;
+    if (src0 == src1) src1 = (src1 + 1) % 8;
+    u32 L = k < 17 * 32 ? k % 17 : rnd32 () % 17, p = k < 17 * 32 ? k / 17 : rnd32 () % 32;
+    if (k % 50 == 49) L = 17 + rnd32 () % 15;             /* outside the reference's 0 .. 16: as 16 */
+    u32 fg = is_val (IS_NE + k) << 16 | p << 8 | L | (rnd32 () & 0xe0e0);   /* (bits 5-7, 13-15: unused) */
+    u32 bg = k == 16 * 17 ? 0x00008123 : is_val (IS_NE + k + 1);   /* (k 272: the reference's example, L 0, p 16) */
+    in.r[src0] = fg; in.r[src1] = bg;
+    if (L > 16) L = 16;
+    want = in;
+    u64 field = (fg >> 16) & ((1u << L) - 1);
+    u32 r;
+    if (!x) {
+      u64 mask = (((u64) 1 << L) - 1) << p;
+      r = (u32) ((bg & ~mask) | field << p);
+    } else {
+      u32 nb = p + L;
+      u64 v = (bg & (((u64) 1 << p) - 1)) | field << p;
+      if (nb == 0) r = 0;
+      else if (nb >= 32) r = (u32) v;
+      else { v &= ((u64) 1 << nb) - 1; if ((v >> (nb - 1)) & 1) v |= ~(((u64) 1 << nb) - 1); r = (u32) v; }
+    }
+    is_nz (&want, r); is_ac0 (&want, 0); want.astat &= ~(I_V | I_VC);
+    want.r[dst] = r;
+    u16 w[2] = { 0xc60a, (u16) ((2 + x) << 14 | dst << 9 | src0 << 3 | src1) };
+    is_check (w, 2, &in, &want, 0, 0);
+  }
+}
+
+/* circ: I1 += M2, I1 -= M2 with B1, L1 */
+static void is_circ (int n)
+{
+  is_begin ("circ");
+  for (int op = 0; op < 2; op++)
+  for (int k = 0; k < 3000 + 4 * n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    u32 L = k % 8 == 0 ? 0 : k % 3 ? (rnd32 () % 0x400) + 1 : (is_r32 () & 0x7fffffff) | 1;
+    u32 B;
+    /* (B + L at most 2^32: a buffer across 2^32 is left out, GAPS A10; k % 4 == 1: one that ends at or near 2^32) */
+    if (k % 4 == 1) { u32 back = rnd32 () % (L ? L : 1); B = (u32) (0x100000000ull - L - back); }
+    else B = L ? (u32) ((u64) is_r32 () % (0x100000001ull - L)) : is_r32 ();
+    u32 off = L ? is_r32 () % L : 0;
+    int64_t M = L ? (int64_t) (is_r32 () % L) : (int32_t) is_r32 ();
+    if (L && (rnd32 () & 1)) M = -M;
+    in.b[1] = B; in.l[1] = L; in.i[1] = B + off; in.m[2] = (u32) M;
+    want = in;
+    int64_t d = op ? -M : M, o = (int64_t) off + d;
+    if (L) { if (d >= 0 && o >= L) o -= L; if (d < 0 && o < 0) o += L; }
+    want.i[1] = B + (u32) o;
+    u16 w[1] = { (u16) (0x9e60 | op << 4 | 2 << 2 | 1) };
+    is_check (w, 1, &in, &want, 0, 0);
+  }
+}
+
+/* accdual: Rd1 = A1 + A0, Rd0 = A1 - A0 (aop 0), A0 + A1, A0 - A1 (aop 1), (S) and (NS) */
+static void is_accdual (int n)
+{
+  is_begin ("accdual");
+  for (int aop = 0; aop < 2; aop++)
+  for (int s = 0; s < 2; s++)
+  for (int k = 0; k < 500 + n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    int dst0 = rnd32 () % 8, dst1 = rnd32 () % 8;
+    if (dst0 == dst1) dst1 = (dst1 + 1) % 8;
+    if (k % 2) { in.a0w = rnd32 () % 1000; in.a0x = 0; in.a1w = rnd32 () % 1000; in.a1x = 0; }   /* small: no overflow */
+    else if (k % 4 == 2) { in.a0x = in.a0w >> 31 ? 0xff : 0; in.a1x = in.a1w >> 31 ? 0xff : 0; }
+    want = in;
+    int64_t a0 = (int64_t) ((u64) in.a0x << 56 | (u64) in.a0w << 24) >> 24, a1 = (int64_t) ((u64) in.a1x << 56 | (u64) in.a1w << 24) >> 24;
+    int64_t v1 = a0 + a1, v0 = aop ? a0 - a1 : a1 - a0;
+    is_v (&want, !is_in (v0, 1, 32) || !is_in (v1, 1, 32));
+    want.r[dst0] = s ? (u32) is_clamp (v0, 1, 32) : (u32) v0;
+    want.r[dst1] = s ? (u32) is_clamp (v1, 1, 32) : (u32) v1;
+    u16 w[2] = { 0xc411, (u16) (aop << 14 | s << 13 | dst0 << 9 | dst1 << 6) };
+    is_check (w, 2, &in, &want, I_AZ | I_AN | I_AC0 | I_AC0C | I_AC1, 0);
+  }
+}
+
+/* acc32: A0 += A1 (W32), A0 -= A1 (W32) */
+static void is_acc32 (int n)
+{
+  is_begin ("acc32");
+  for (int sub = 0; sub < 2; sub++)
+  for (int k = 0; k < 500 + n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    if (k % 3 == 0) {                                     /* A0 near the 32-bit edges, A1 small */
+      in.a0w = is_edge[rnd32 () % IS_NE] + rnd32 () % 9 - 4; in.a0x = in.a0w >> 31 ? 0xff : 0;
+      in.a1w = rnd32 () % 9 - 4; in.a1x = in.a1w >> 31 ? 0xff : 0;
+    } else if (k % 3 == 1) { in.a0x = in.a0w >> 31 ? 0xff : 0; in.a1x = in.a1w >> 31 ? 0xff : 0; }
+    want = in;
+    int64_t a0 = (int64_t) ((u64) in.a0x << 56 | (u64) in.a0w << 24) >> 24, a1 = (int64_t) ((u64) in.a1x << 56 | (u64) in.a1w << 24) >> 24;
+    int64_t t = sub ? a0 - a1 : a0 + a1;
+    int sat = !is_in (t, 1, 32);
+    int64_t r = (int64_t) is_clamp (t, 1, 32);
+    want.a0w = (u32) r; want.a0x = r < 0 ? 0xff : 0;
+    is_av0 (&want, sat);
+    want.astat &= ~(I_AZ | I_AN); want.astat |= (r == 0 ? I_AZ : 0) | (r < 0 ? I_AN : 0);
+    u16 w[2] = { 0xc40b, (u16) (sub ? 0xe03f : 0xa03f) };
+    is_check (w, 2, &in, &want, I_AC0 | I_AC0C, 0);
+  }
+}
+
+/* rnd12/20: Rd.L/H = Rs +/- Rt (RND12), (RND20) */
+static void is_addrnd (int n)
+{
+  is_begin ("rnd12/20");
+  for (int form = 0; form < 4; form++)                    /* 0 + (RND12), 1 - (RND12), 2 + (RND20), 3 - (RND20) */
+  for (int k = 0; k < IS_NE * IS_NE + n; k++) {
+    struct is_st in, want;
+    is_rand (&in);
+    int src0 = rnd32 () % 8, src1 = rnd32 () % 8, dst = rnd32 () % 8, hl = rnd32 () & 1;
+    in.r[src0] = k < IS_NE * IS_NE ? is_edge[k / IS_NE] : is_val (IS_NE + k);
+    in.r[src1] = k < IS_NE * IS_NE ? is_edge[k % IS_NE] : is_val (IS_NE + k);
+    u32 x = in.r[src0], y = in.r[src1];
+    want = in;
+    int64_t t = form & 1 ? (int64_t) (int32_t) x - (int32_t) y : (int64_t) (int32_t) x + (int32_t) y;
+    int n0 = form < 2 ? 12 : 20;
+    t = (int64_t) is_rnd (t, n0, 0, 1);                   /* biased: a tie rounds up */
+    int ov = form < 2 && !is_in (t, 1, 16);
+    u32 r = (u32) is_clamp (t, 1, 16) & 0xffff;
+    is_v (&want, ov);
+    want.astat &= ~(I_AZ | I_AN); want.astat |= (r == 0 ? I_AZ : 0) | (r >> 15 ? I_AN : 0);
+    want.r[dst] = hl ? (r << 16 | (want.r[dst] & 0xffff)) : ((want.r[dst] & 0xffff0000u) | r);
+    u16 w[2] = { (u16) (0xc405 | hl << 5), (u16) ((form & 1 ? 1 : 0) << 14 | (form >= 2 ? 2 << 14 | 1 << 12 : 0) | dst << 9 | src0 << 3 | src1) };
+    is_check (w, 2, &in, &want, 0, 0);
+  }
+}
+
+static int selftest_isa (int n)
+{
+  extern int emu_stop_on_undef;
+  emu_stop_on_undef = 0;                                  /* a refused form raises its exception (not a stop) */
+  emu_log = 0;
+  is_mult32 (n); is_mult16 (n); is_macpair (n); is_negabs (n); is_addc (n); is_alu (n); is_shifts (n);
+  is_ptr2op (n); is_deposit (n); is_circ (n); is_accdual (n); is_acc32 (n); is_addrnd (n);
+  long cases = 0, bad = 0;
+  for (int f = 0; f < is_nf; f++) {
+    long b = is_form[f].bad[0] + is_form[f].bad[1] + is_form[f].bad[2];
+    printf ("isa: %-8s %8ld runs, %6ld wrong (plain %ld, cached %ld, block engine %ld)\n", is_form[f].name, is_form[f].n, b,
+            is_form[f].bad[0], is_form[f].bad[1], is_form[f].bad[2]);
+    cases += is_form[f].n; bad += b;
+  }
+  printf ("isa: %ld runs (3 engines; %ld handed by the block engine to the plain path), %ld wrong: %s\n", cases, is_plainpath, bad,
+          bad ? "FAILED" : "all right");
+  return bad != 0;
+}
+
 int selftest_main (int argc, char **argv)
 {
   emu_log = stderr;
@@ -832,6 +1457,7 @@ int selftest_main (int argc, char **argv)
   if (argc >= 3 && !strcmp (argv[2], "cplb")) return selftest_cplb ();
   if (argc >= 3 && !strcmp (argv[2], "slots")) return selftest_slots (argc >= 4 ? atoi (argv[3]) : 64);
   if (argc >= 3 && !strcmp (argv[2], "rnd")) return selftest_rnd ();
+  if (argc >= 3 && !strcmp (argv[2], "isa")) return selftest_isa (argc >= 4 ? atoi (argv[3]) : 3000);
   if (argc >= 3 && !strcmp (argv[2], "jitdump")) { extern int bfin_jit_dump (int, char **); emu_log = 0; return bfin_jit_dump (argc - 3, argv + 3); }
   if (argc >= 3 && !strcmp (argv[2], "jit")) { extern int bfin_jit_selftest (int); emu_log = 0; return bfin_jit_selftest (argc >= 4 ? atoi (argv[3]) : 100000); }
   if (argc >= 3 && !strcmp (argv[2], "fast")) { extern int bfin_fast_selftest (int); emu_log = 0; return bfin_fast_selftest (argc >= 4 ? atoi (argv[3]) : 8); }
@@ -860,6 +1486,6 @@ int selftest_main (int argc, char **argv)
     printf ("\n");
     return 0;
   }
-  fprintf (stderr, "usage: op1emu --self-test mult | --rom-compare ROM [N [ADDR]] | --rom-call ROM ADDR [R0..R3]\n");
+  fprintf (stderr, "usage: op1emu --self-test mult | isa [N] | --rom-compare ROM [N [ADDR]] | --rom-call ROM ADDR [R0..R3]\n");
   return 2;
 }

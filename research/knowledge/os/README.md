@@ -8,6 +8,8 @@ The atlas was first compiled on 2026-11-24 from eight extractions of the sources
 
 Everything here is for **OS 1.7.3+0** on the owner's unit (the firmware file `unit/backups/install-2026-11-22/os-1.7.3-yours.ldr`, with open-field's loader in it). An address belongs to that one file.
 
+**Driving the unit by keys? Start with [KEYS.md](KEYS.md)**: what every key does on each screen with the owner's packs, the zprobe commands, recipes and traps (T3 on the mixer's levels page vs the master's train page).
+
 ## The files
 
 | File | What it covers | Entries | Open questions |
@@ -18,6 +20,7 @@ Everything here is for **OS 1.7.3+0** on the owner's unit (the firmware file `un
 | [threads.md](threads.md) | FreeRTOS, the tasks with priorities and stacks, what wakes each thread, which thread runs what | 114 | 5 |
 | [display.md](display.md) | Frame buffers, the TE pulse, frame clearing, the panel's bus, the renderer (SVG nodes, paints, matrices), labels and text, drawing primitives, frame cost | 177 | 17 |
 | [ui-screens.md](ui-screens.md) | Every stock screen and popup: ids, classes, pictures, controllers, what keys and knobs do; the tape, tempo, mixer, synth/drum, LFO, help, settings, sequencer screens | 302 | 24 |
+| [KEYS.md](KEYS.md) | **The master key reference**: every key and combination per screen (stock and the owner's packs), zprobe syntax and its silent failures, recipes (master effect on/off, a wagon, settings → PACKS), traps | - | 4 |
 | [keys-input.md](keys-input.md) | Every key number with its evidence, the knobs, the keyboard controller and its requests, the key thread, dispatch to controllers, key combinations | 289 | 21 |
 | [tape.md](tape.md) | The tape engine: state, loop, varispeed, clips and the clip store, edits, undo and block maps, the tape cache, the eMMC layout, playback, recording, the tape screen's model, the tape's files | 525 | 38 |
 | [tempo-sync.md](tempo-sync.md) | Tempo, sync modes, the beat grid (no origin), the metronome's two sounds, the count-in, the clock and the sequencer tick | 159 | 15 |
@@ -28,6 +31,8 @@ Everything here is for **OS 1.7.3+0** on the owner's unit (the firmware file `un
 | [log.md](log.md) | The logger and its sinks, the line format, every kind of line seen, the source files TE's tags name | 205 | 4 |
 | [rom.md](rom.md) | The boot ROM's library: every function the firmware calls, how each behaves, how sure | 77 | 7 |
 | [drum-sampler.md](drum-sampler.md) | TE's drum sampler: its page (screen 10, drum2.svg) and gestures, the kit's 24 key records and their file, the sample object, the drum voices, the drop; how a drum engine (base 43) rides it (2026-11-27, drumchop) | 20 | 5 |
+| [synth-sampler.md](synth-sampler.md) | TE's synth sampler: its voice and render (a pure resampler, 16 taps), the six voices, the eight words it reads (start, loop in, loop out, end ...), the root note, its page (sampler.svg), and where a pack could change how a voice reads the sample (2026-12-01, key sampler study) | 18 | 4 |
+| [sequencers.md](sequencers.md) | The sequencers' controller and ENDLESS in depth: its screen (48), recorder, sequence object (steps, notes, lengths), player, knobs, file; what is free on its screen; how a pack moves the entry point and writes a sequence (2026-11-30, loom) | 60 | 3 |
 | [te-design.md](te-design.md) | TE's look: palette and colours, the font and letters, drawing conventions, layouts, icons, every picture (90) and what it is for, the owner's rules for matching stock | 300 | 3 |
 | [open-field.md](open-field.md) | open-field at the seam (summary, links to upstream's docs) and **every firmware place each known pack changes** | 287 | 15 |
 | [methods.md](methods.md) | How facts are found: the reading tools and their traps, the emulator's watches, proving on the unit, 1.7.0 against 1.7.3 | 26 | 0 |
@@ -52,7 +57,7 @@ Entries are table rows, counted on 2026-11-24 (one row per fact; rows that sever
 - **1.7.0-only functions** named in Faust's comments (the synth and drum stages, the LFO factories, the tape's JSON read and write) have no checked 1.7.3 address.
 - **Tempo**: the sync modes 2..4 in detail, what `temposynctype`, `tape_type`, `temposyncout` mean, tap tempo ([tempo-sync.md](tempo-sync.md)). The count-in (its accent on the last click, its popup, armed waiting for PLAY) was settled in the emulator on 2026-11-26.
 - **An engine with 22 pipelined half-register instructions** (`0x8f014e4a..0x8f016afe`, nine functions under the table `0x848cb99c`, linked between DrumSampler.cpp and Fm.cpp): not named and never seen running; the emulator read such instructions wrongly until 2026-11-28 ([cpu.md](cpu.md), "where the image has such instructions"). A run with `OP1EMU_SLOT_NOTES=1` names it the moment it plays.
-- Sequencers have no topic file yet; their facts are in [other.md](other.md), [ui-screens.md](ui-screens.md) and [tempo-sync.md](tempo-sync.md).
+- Sequencers: ENDLESS has its topic file, [sequencers.md](sequencers.md) (2026-11-30); the other six are still only in [other.md](other.md), [ui-screens.md](ui-screens.md) and [tempo-sync.md](tempo-sync.md). Open there: what picks among ENDLESS's four object copies a side, and its shift + blue mode.
 
 Cheap ways to fill them, with the emulator (no unit needed): `--log-call 8c0b2794` with the running task's name (whose loop the key sites are in); `--watch` on `0x11905a0c` stopped, playing and reversed; `--watch 848d9ce8:848d9cf0` during a lift; the key thread's records for a knob pressed with and without a turn (54..57 against 61..64); `--json-keys` for the tape's settings; a static read of a caller of `0x8fc809fc` (`0x8f00a7d2`) for lift_region's arguments; `bfin_callers` on each 1.7.0 estimate. On the unit (the owner's steps): a zprobe log while pressing F4 and C5; a shot of the tape screen at grid level 0 and in FREE.
 

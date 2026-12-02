@@ -9,7 +9,7 @@ https://github.com/user-attachments/assets/80c95a90-4d30-42ba-b2d9-668b8a619b4e
 ## Read first
 
 - **[docs/GAPS.md](docs/GAPS.md): where the emulator is not a real unit.** What to trust, what to check on a unit, and every known hole.
-- **[docs/FREEZE-ADVISORY.md](docs/FREEZE-ADVISORY.md): for pack authors with hand-written DSP loops.** A loop with no `CSYNC` behind it froze a unit; the emulator cannot show it.
+- **[docs/FREEZE-ADVISORY.md](docs/FREEZE-ADVISORY.md): the OP-1 Field freeze with the sound held.** Wrong-path loads into device pages the firmware maps as ordinary memory hang the core; marking those pages as I/O device space fixes it (open-field PR #127), and a `CSYNC` behind a DSP loop is a pack-side mitigation. The whole investigation: [research/freeze/](research/freeze/README.md).
 - **[docs/PORTING.md](docs/PORTING.md):** what is specific to each platform, and what a new port needs.
 - **[CONTRIBUTING.md](CONTRIBUTING.md):** how to send a pull request.
 

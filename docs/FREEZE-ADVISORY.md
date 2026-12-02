@@ -1,137 +1,103 @@
-# Advisory for pack authors: a hand-written DSP loop can freeze the OP-1 Field, and one CSYNC cures it
+# Advisory: the OP-1 Field freeze with the sound held, its cause and its fix
 
-**2026-11-30.** For authors of open-field packs for the OP-1 Field, OS 1.7.3 (ADSP-BF707, silicon revision 1.1 by the chip's own id word). Found and tested on atticusmas's unit; nobody else has reproduced it yet.
+**Updated 2026-12-01.** First published 2026-11-30 as "a hand-written DSP loop can freeze the unit, one CSYNC cures it". That cure is real, but it treats a symptom; the cause is below. For owners of an OP-1 Field running open-field packs, and for pack authors. OS 1.7.3, ADSP-BF707, silicon revision 1.1 by the chip's own id word. Found and tested on atticusmas's unit; nobody else has reproduced it yet. The whole investigation, condensed: [research/freeze/](../research/freeze/README.md).
 
 ## In short
 
 - **Symptom.** The whole unit freezes. The screen stands, the audio output repeats its last buffer as a buzz, USB stays listed but answers nothing, and there is no crash text and no line in the log. Only a power cycle (or a hardware watchdog) ends it.
-- **Trigger.** A hand-written assembly render loop on the audio thread that keeps its state in memory: it stores to and loads from the same few words of a work block on every frame, in the slots of multi-issue instructions. Under chords it froze within seconds to minutes. Most records end with the eMMC host's interrupt returning into the pack's code; the core stops within a millisecond.
-- **Cure.** One `CSYNC` (or `SSYNC`) in the function that holds the loop, once a call. It changes no register and no memory, so the sound stays bit for bit, and its cost cannot be measured on the unit (under 30 cycles in a render of 16,500).
-- **A `NOP` in the same place does not cure it.** So it is not layout and not timing.
-- **The mechanism is not proven.** Read "What is not known" before you rely on any explanation.
+- **Cause (proven on one unit).** The firmware's data CPLBs (the core's page table for data) cover four device pages as ordinary memory: SMC bank 0 at `0x70000000`, SPI2's memory-mapped window at `0x40000000` and `0x44000000`, and the OTP at `0x38000000`. The core starts loads ahead of branches, loop ends and interrupts. A load on a path it then abandons (a wrong-path, or speculative, load) still goes out to memory when a valid CPLB covers its address. In a DSP loop the pointer registers often hold data values just before or after the loop, and some data values are addresses in those pages (a Q31 value from 0.5 up to 0.5625 is an address in SPI2's 128 MiB window, `0x40000000..0x47ffffff`; values very near 0.4375 or 0.875 hit the 4 KiB OTP and SMC pages). Those devices never answer such a read. The core's road to memory then waits for good: the next `FLUSH` or `SSYNC` that needs main memory never completes. ADI documents this shape for its SC58x parts as anomaly 20000018, "Speculative Read Accesses May Lead to System Hang". ADI lists nothing like it for the BF70x.
+- **Fix.** Mark those four data CPLBs (7 to 10 on this firmware) as I/O device space: CPROPS 4, so `0x0001009D` becomes `0x0001409D` and `0x0008109D` becomes `0x0008409D`. By ADI's Blackfin+ Programming Reference, reads from I/O device space are never executed speculatively. This is a change to open-field's shared base: [LaP0573/open-field#127](https://github.com/LaP0573/open-field/pull/127). It covers every pack and the firmware's own code at once. Details: [research/freeze/cplb-fix.md](../research/freeze/cplb-fix.md).
+- **Evidence.** An interleaved A/B on the unit, with one difference between the arms: without the change, 3 freezes in 11.5 minutes; with it, 0 freezes in 95.0 minutes (p = 0.0013). The base with the change built in: 62.8 minutes clean under the same load.
+- **The old cure still works.** One `CSYNC` (or `SSYNC`) behind a DSP loop, in the same function, cured the freeze in every test. It works because a sync stops the core from running loads ahead past it. It is a valid pack-side mitigation and costs nothing measurable. Keep it if your pack has it: it protects your pack on a base without the fix.
 
-## Who should check their pack
+## Who is affected
 
-You are concerned if your pack has **hand-written assembly (a `.s` file or inline `asm`) that runs on the audio thread** and, inside a loop:
+- **Any unit running packs on a base without the fix.** The trigger is a wrong-path load whose address happens to fall in one of the four pages. That can come from any code, compiled or hand-written, but it needs a pointer register that holds a data value near a loop's end, a branch or an interrupt. Hand-written DSP loops on the audio thread hit it most. It was found with a synth engine whose render is in assembly (cedar 10), which froze the unit within seconds to 15 minutes under chords.
+- **How often depends on layout.** The rate changed when packs moved in memory (other packs added, a watchdog placed elsewhere), with no change to the trigger's code. A set that ran clean for an hour can freeze after an unrelated install. See [research/freeze/layout.md](../research/freeze/layout.md).
+- **Not proven elsewhere.** One unit, one silicon revision. Reports from other units are welcome either way.
 
-1. stores to memory on every turn, and
-2. loads from the same words, or from words in the same 32 bytes, a few instructions before or after, and
-3. does this in the load and store slots of multi-issue instructions (`a = b + c || [P5 + 4] = R0 || R1 = [I0++]`), and
-4. returns with no `CSYNC` or `SSYNC` behind the loop.
+## What to do
 
-The pack that froze does this about nine times a frame: the filter's state lives in a 140-byte block on the audio thread's stack, and each state word is loaded, worked on and stored back within a few instructions, 128 frames a call.
+**As an owner:** use a base with the fix once it is released (watch #127). Until then, a pack that freezes your unit while you play is worth reporting to its author with a link to this page.
 
-You are probably not concerned if:
+**As a pack author:**
 
-- your pack is compiled C or C++ only. The same engine in compiled C, with the compiler's own hardware loops, ran 27 minutes clean in the same test and for days before. The compiler keeps state in registers through a loop and stores it once at the end. In our packs' compiled loops we count at most one or two slot stores a loop;
-- your assembly is a stub: a jump, a call, a few loads and stores once a block with no loop;
-- your loop only loads from memory and keeps its sums in registers or the accumulators (a FIR, a dot product).
-
-Not on the audio thread: we have no record either way. Every freeze we recorded was on the audio thread.
-
-## The cure
-
-Put one `CSYNC` behind the loop, in the same function, before it returns.
+1. Leave the four data CPLB words alone. A pack that writes them and later puts the firmware's words back undoes the fix until the next restart. (Our own development watchdog did this when disarmed: [research/freeze/watchdog.md](../research/freeze/watchdog.md).)
+2. Put one `CSYNC` behind each hand-written loop on the audio thread, before the function returns. It changes no register and no memory, so the sound stays bit for bit.
+3. Look for pointer registers that hold data (not addresses) at a loop's end, before a branch, or while an interrupt can cut in, and for loads through a register that is stale on some path. The fix does not cover a wrong-path load to an address with **no** CPLB: that is a data CPLB miss, which the firmware treats as fatal. Such a site needs a code change in the pack.
 
 ```
     LSETUP (.Ltop, .Lend) LC0 = P1;
 .Ltop:
     ...                 /* the frames */
 .Lend:
-    [P4++] = R4;
     [P5 + 56] = R7;     /* the state's last stores */
-    CSYNC;              /* here */
+    CSYNC;              /* here: no load runs ahead past it */
     RETS = [SP++];
     (R7:4, P5:3) = [SP++];
     RTS;
 ```
 
-- `CSYNC` and `SSYNC` both cure. `CSYNC` is the lighter one and enough.
-- A sync **at an interrupt's entry or exit does not help** (tried in a test pack: a sync at every system interrupt's entry, and a sync behind every restore of the loop registers; both froze). It has to stand in the pack's own function.
-- Masking interrupts over the loop does not help either: the freeze then came from a compiled loop next to it.
-- Check the sound after the change the way you check any change. A sync touches no data, so every hash should stay the same; ours did.
+What did not help in our tests: a `NOP` in place of the sync (the same layout; it froze), a sync at every system interrupt's entry or exit, and masking interrupts over the loop (the freeze then came from a compiled loop next to it).
+
+## How to check
+
+**On a unit:** the base with the fix logs one line a page at its first frame, and a check 12 s later:
+
+```
+cplb: the page 70000000 (data CPLB 7): 1009d before, 1409d now: changed
+cplb: again, 12 s after the base's first frame: 4 of 4 device pages are I/O device space (...)
+```
+
+The later line also shows a pack that put a page back. A start's log file can begin several seconds late, so the first-frame lines may be missing; the later line is kept. Why: [research/freeze/late-logs.md](../research/freeze/late-logs.md). [LaP0573/open-field#125](https://github.com/LaP0573/open-field/pull/125) keeps those first lines.
+
+**In the emulator:** op1emu does not freeze the way the unit does, but it can count a pack's wrong-path loads into device pages. Add `--timing unit --spec-count` to a run with your pack playing. `emu.log`'s `spec:` lines give the loads by region, the first one's address, the instruction address that issued it and where the path was flushed. `--spec-hang` stops the run at the first such load. It is a model, not the silicon: at the pipeline depth ADI's reference gives, it did not reproduce cedar 10's freeze. Use it to find sites, not to prove a pack safe. See [GAPS.md](GAPS.md), A12, and [research/freeze/emulator-model.md](../research/freeze/emulator-model.md).
+
+**By reading:** list your assembly (`.s` files and inline `asm`). For each loop on the audio thread, look at what the pointer and index registers hold on the last pass and just after it. Search the function for `CSYNC` or `SSYNC`. [research/freeze/pack-audit.md](../research/freeze/pack-audit.md) has the method.
 
 ## The evidence
 
-All runs on one unit, the owner's usual set of 23 or 24 packs, TE's mother on the master, chords of one to four keys sent as USB MIDI notes, a hardware watchdog armed. "cedar" is our synth engine; cedar 10 is the version with the assembly loop and no sync. A round is about a minute of chords.
+All runs on one unit. The load: cedar 10 playing a fixed set of 22 chord files over USB MIDI, 30 rounds (about 32 minutes) an attempt, the master effect off, each attempt from a fresh start, a hardware watchdog armed so that a freeze leaves a record.
 
-| Build | The one change against cedar 10 | Runs | Result |
-| --- | --- | --- | --- |
-| cedar 10 | none | 15 and more over two days, two bases (0.28, 0.31) | **froze every time but two**: 3 s to 14 min, most within 3 min. Two clean runs of 26 min each, back to back, never explained and not repeated |
-| cedar 10Z | a `NOP` where 10Y has its `CSYNC`, the same layout | 1 | **froze** at about 1 min |
-| cedar 10N | the loop's tail moved by 4 bytes | 1 | **froze** at 11 min |
-| cedar 11 | no hardware loop, no circular buffer (a counted loop) | 2 | **froze** at 1.5 and 4.5 min |
-| cedar 12m, 12d, 12s | one class of instruction written another way (no accumulator MAC; no saturating shift; no shift beside a store) | 1 each | **froze**, each within 2 to 5 min |
-| cedar 13C | interrupts masked over the assembly loop | 1 | **froze** at 2.3 min, the last interrupt returning into a compiled loop of the same pack |
-| cedar 10 + a sync at every system interrupt's entry (in a test pack) | | 1 | **froze** at 1.3 min |
-| cedar 10 + loop counters rewritten and a `CSYNC` behind every restore of the loop registers (in a test pack) | | 1 | **froze** at 2.4 min |
-| cedar 10S, 13S | an `SSYNC` behind the loop and the state's stores | 6 | **clean**: 17, 33, 33, 34 (13SB, with one more loop), 31, 31 min |
-| cedar 10Y | a `CSYNC` in the same place | 1 | **clean**, 33 min |
-| cedar 10T | an `SSYNC` at the start of each frame function, none behind | 1 | **clean**, 37 min |
-| cedar pinC | a `CSYNC` as the last thing before `RTS`, behind the pops | 1 | **clean**, 20 min (stopped early) |
-| cedar pinM2 | no sync: seven marks a render, each a store and a `FLUSH` of one line in main memory | 1 | **clean**, 33 min, 5.6 million renders |
-| cedar 7 | no hand assembly at all (compiled C) | 1 | clean, 27 min, and days of playing before |
-| cedar 10C, 10D, 10R, 10L | interrupts masked; a short delay; a longer mask; no hardware loop anywhere | 1 each | clean for 17 min each. Too short to count: 13C is 10C's machine code and froze |
+**The A/B** ([research/freeze/ab-test.md](../research/freeze/ab-test.md)). Arm A: a watchdog build. Arm B: the same build, which also sets the four CPLB words to I/O device space while armed. Alternated A, B, A, B, A, B:
 
-With a sync behind the loop: more than 210 minutes clean over seven runs. Without one: a freeze in nearly every run, usually inside three minutes.
+| Attempt | Arm | Minutes | Result |
+| --- | --- | ---: | --- |
+| A1 | no change | 1.2 | froze, round 1 |
+| B1 | the four words | 31.8 | clean |
+| A2 | no change | 9.1 | froze, round 8 |
+| B2 | the four words | 31.9 | clean |
+| A3 | no change | 1.2 | froze, round 1 |
+| B3 | the four words | 31.3 | clean |
+| **Total** | A | **11.5** | **3 freezes** |
+| | B | **95.0** | **0 freezes** |
 
-What the records of the freezes say (a watchdog pack of ours writes the last events to memory that lives through the reset):
+With freezes as a Poisson process of one rate in both arms, the chance that all three fall in A is (11.5 / 106.5)^3 = 0.0013. All three A records have the same shape: the watchdog's NMI was taken, the core stood on the 1 ms tick handler's first `FLUSH` of a main-memory line, and the NMI's own routine in main memory never ran. Every freeze of this kind recorded since the day before has that shape. An earlier night's runs of the same four words in another watchdog build agree: 0 freezes in 110 minutes.
 
-- In seven records the last system interrupt is the eMMC host's (source 72). It returns into the pack's code on the audio thread, and no tick ever runs again: the core stops inside one millisecond. In three others the core went on a little, to the end of the render and into the next switch between tasks (up to 160,000 cycles), and stopped there.
-- No exception, no handler under way, and no NMI is taken although the NMI's road was proven on the same unit.
-- The eMMC interrupt is not rare: 95 to 165 a second, all the time, from the firmware's own file system work, with or without packs. It lands inside the render in almost every audio block; about one such hit in a thousand, or fewer, is the fatal one, and nothing in the records tells it from the others.
-- The core's performance counters are ordinary to the last millisecond (cache line fills, buffer stalls, instructions). Nothing builds up.
-- The DDR controller is not clogged at the end, and a system register read right behind the last eMMC handler still comes back.
+**The base.** The same change built into the base, with a watchdog build that does not touch the CPLBs: 2 × 30 rounds, 62.8 minutes, clean. In the next start a watchdog read the four words back as `1409d 8409d 8409d 1409d`: the base had set them.
 
-## What is known and what is not
+**The sync, earlier** (the first version of this advisory): with one `CSYNC` or `SSYNC` behind cedar's loop, more than 210 minutes clean over seven runs. Without it, a freeze in nearly every run, usually within three minutes. A `NOP` in the same bytes froze in about a minute. Every place tried between the loop's end and the next render cured it, and so did a store plus a `FLUSH` of one line seven times a render. Each of these stops or drains loads that run ahead. The full history: [research/freeze/timeline.md](../research/freeze/timeline.md).
 
-**Known (the unit's runs):** the loop without a sync freezes; a `CSYNC` or `SSYNC` in the pack's function cures; a `NOP` does not; a sync at interrupt level does not; no single class of instruction is needed (MAC, saturating shift, circular buffer and hardware loop were each taken out, and it still froze).
-
-**Inferred, not proven:** the core's own memory pipeline stalls for good. ADI's programming reference says that the buffers between the core and the L1 cache (the store buffer, the fill and victim buffers) "can stall the L1 memory pipeline" when they cannot answer a request, and that a `CSYNC` empties the store buffer and settles speculative loads, which a `NOP` does not. A loop that stores and loads the same cache lines in neighbouring instructions, cut by an interrupt whose handler makes memory traffic of its own, is the place where such a state could arise. A stalled memory pipeline takes no exception, no tick and no NMI, which fits the records. The run with marks of store and `FLUSH` and no sync was clean, which also points at the memory side. Our weight on this reading is under one half.
-
-**Not known:**
-
-- why the eMMC interrupt and no other (others cut into the loop more often);
-- whether a pack's assembly on another thread can freeze the same way;
-- whether a compiled loop alone can ever do it (no record of one without the assembly in the same pack);
-- whether another silicon revision or another unit behaves the same;
-- why the sync may stand so far from the fatal interrupt (see the next section).
-
-No entry of ADI's anomaly list for the BF70x (rev H) describes it. The nearest relative we found is an old, unsolved report against Linux on the classic Blackfin (BF537 and BF527, its bug 6014): a silent core stall at plain loads under heavy DMA, with no exception.
-
-## Where the sync must stand
-
-Every place tried between the end of the loop and the next render cures it. A `NOP` in the same bytes does not (10Z froze in about a minute).
-
-| Place of the one sync | Result |
-| --- | --- |
-| Behind the loop, the exit's stores and the L register writes, before the pops (10S, 13S with SSYNC; 10Y with CSYNC) | clean, 210+ min |
-| Directly behind the loop's last instruction, before the exit's stores (pinB, CSYNC) | clean, 31 min |
-| The last thing before `RTS`, behind the pops (pinC, CSYNC) | clean, 20 + 33 min |
-| At the start of the function, none behind (10T, SSYNC) | clean, 37 min (under chords the next voice's start sync follows the last voice's frames closely) |
-| No sync at all: a store and a `FLUSH` seven times a render (pinM2) | clean twice, 33 + 31 min, about 11 million renders |
-| A `NOP` where 10Y has its CSYNC (10Z) | **froze** in about 1 min |
-| Nothing (cedar 10) | **froze** in seconds to minutes, every run |
-
-**The simplest fix: one `CSYNC` as the last instruction before your render function returns.** It costs nothing measurable. A `FLUSH` alone also cured it, which says the cure is on the core's memory side (its store and fill buffers), not in the instruction pipeline.
-
-## How to check your own pack
-
-1. List your assembly: `.s` files and inline `asm` blocks. Leave out the generated tables, cards and pictures.
-2. For each loop that runs on the audio thread, count the stores to memory a turn, and whether a load of the same word or its neighbours stands within a few instructions. One store of an output sample a turn is the mild form. State words loaded and stored every turn is the form that froze.
-3. Search the function for `CSYNC` or `SSYNC`. None behind the loop: add one.
-4. Compiled C needs no change by what we know. To see what the compiler made, disassemble your own pack's object and look for stores in the slots of multi-issue instructions inside loops.
+**What the freeze records say.** Most end with the eMMC host's interrupt (source 72, 95 to 165 a second) returning into the pack's code. That fits the cause: an interrupt is one of the points where the core abandons a path it had started, and the eMMC interrupt is the most frequent one cutting into a render. It is not the cause by itself. The core's performance counters are ordinary to the last millisecond, no exception is raised, and the DDR controller is not clogged. The earlier readings (a stalled store buffer, main memory stopping) and how they stand now: [research/freeze/mechanism.md](../research/freeze/mechanism.md).
 
 ## How to reproduce
 
-It takes a unit, a pack with such a loop, and patience for up to half an hour a run.
+It takes a unit, a pack that triggers it, and up to half an hour a run.
 
-1. **The load.** A synth sound of the engine under test, TE's mother as the master effect, and chords: one to four keys at once, full velocity, 80 to 600 ms apart, sent as USB MIDI notes for 30 minutes. Hands on the keys do it too. A freeze usually comes within three minutes; count a run as clean only after 30.
-2. **A way back.** Without help the unit needs a power cycle. Our watchdog pack arms the chip's hardware watchdog, so a freeze ends in a reset after about four seconds, and it keeps the last interrupts and task switches in a part of main memory that lives through that reset, to print them at the next start. It is a development tool and not listed; ask if you want it.
-3. **The control.** Run the same build with the sync, then the same with a `NOP` in its place, so that layout and timing are the same.
-4. **Do not trust an emulator for this.** op1emu (and its parity build, which also runs the firmware's own eMMC driver) runs the same code for hours with no freeze. It is a unit-only hazard: see [GAPS.md](GAPS.md), section I.
+1. **The load.** A synth sound of the engine under test, and chords: one to four keys at once, full velocity, 80 to 600 ms apart, sent as USB MIDI notes for 30 minutes. Hands on the keys do it too. Count a run as clean only after 30 minutes.
+2. **A way back.** Without help the unit needs a power cycle. A watchdog pack that arms the chip's hardware watchdog turns a freeze into a reset after a few seconds, and can keep a record in memory that lives through it ([research/freeze/watchdog.md](../research/freeze/watchdog.md)). It is a development tool and not listed; ask if you want it.
+3. **The control.** Alternate the two builds you compare, each from a fresh start, so that both meet the same unit, the same day and the same layout. Layout matters: see above.
+4. **Do not trust an emulator alone for this.** op1emu runs the same code for hours with no freeze. Its `--spec-hang` model helps to find sites; it is not a reproduction.
 
-Stop sending notes the moment the unit goes quiet: a start that receives MIDI notes froze once in our runs, for a reason not looked into.
+Stop sending notes the moment the unit goes quiet. Do not talk to the unit over USB (log saves, installs) while chords play: that caused a separate hang once.
+
+## What is still open
+
+- **ADI has not confirmed it.** A question with the records is on ADI's EngineerZone BF70x forum, with two follow-ups ([research/freeze/adi-posts.md](../research/freeze/adi-posts.md)). Whether the BF707 shares the SC58x anomaly, and how deep the core's wrong path really goes, are ADI's to say.
+- **Which register and which instruction** made the fatal load in each freeze is inferred, not seen: the core leaves no trace of a wrong-path load.
+- **Other packs.** The emulator's model, run deeper than ADI's figure, flagged a few sites in other packs too (for example one in a markers pack, where an interrupt's flush meets a register holding a data value). These are examples of what to look for, not reports of freezes; see [research/freeze/pack-audit.md](../research/freeze/pack-audit.md) and [research/freeze/emulator-model.md](../research/freeze/emulator-model.md).
+- **Other units and silicon revisions:** untested.
+- **The instruction CPLBs** over SPI2's window stay as they are: there is no I/O property for fetches. No freeze has been tied to them.
 
 ## Credit and contact
 

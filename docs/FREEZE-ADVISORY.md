@@ -85,7 +85,7 @@ With freezes as a Poisson process of one rate in both arms, the chance that all 
 It takes a unit, a pack that triggers it, and up to half an hour a run.
 
 1. **The load.** A synth sound of the engine under test, and chords: one to four keys at once, full velocity, 80 to 600 ms apart, sent as USB MIDI notes for 30 minutes. Hands on the keys do it too. Count a run as clean only after 30 minutes.
-2. **A way back.** Without help the unit needs a power cycle. A watchdog pack that arms the chip's hardware watchdog turns a freeze into a reset after a few seconds, and can keep a record in memory that lives through it ([research/freeze/watchdog.md](../research/freeze/watchdog.md)). It is a development tool and not listed; ask if you want it.
+2. **A way back.** Without help the unit needs a power cycle. A watchdog pack that arms the chip's hardware watchdog turns a freeze into a reset after a few seconds, and can keep a record in memory that lives through it ([research/freeze/watchdog.md](../research/freeze/watchdog.md)). It is published as a debugging aid, not a fix: [atticusmas/open-field-watchdog](https://github.com/atticusmas/open-field-watchdog). It writes no CPLB word.
 3. **The control.** Alternate the two builds you compare, each from a fresh start, so that both meet the same unit, the same day and the same layout. Layout matters: see above.
 4. **Do not trust an emulator alone for this.** op1emu runs the same code for hours with no freeze. Its `--spec-hang` model helps to find sites; it is not a reproduction.
 

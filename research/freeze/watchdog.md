@@ -6,6 +6,8 @@ Condensed from open-field research reports (private notes of atticusmas); firmwa
 
 **It is a development tool, not a listed pack.** It is not on the install page and is not meant for everyday use. It is far over the size budget of a normal pack (about 92 KB of room in the 25 and 26 builds), it hooks the firmware's interrupt, tick and scheduler paths, and it writes system registers when armed.
 
+**A public build: [atticusmas/open-field-watchdog](https://github.com/atticusmas/open-field-watchdog)** (watchdog 27). It is 24c with every experiment-only step taken out, and it writes no CPLB word, so it is safe beside a base with the fix. It is a debugging aid, not a fix.
+
 > **WARNING: builds 25a and 26e undo the CPLB fix when disarmed.** These builds mark data CPLBs 7 to 10 as I/O device space while armed, and write the stock words (`0x0001009D`, `0x0008109D`) back when disarmed. With a base that carries the fix (https://github.com/LaP0573/open-field/pull/127), they find the pages already changed (`held ours already`), and then their disarming puts the stock words back: `DISARMED 1: DCPLB 7 … 1009d now, 1009d wanted: PUT BACK`. Seen on the unit on 2026-12-01. **The device pages are then open to speculative reads again until the next restart, and the freeze can come back.** Do not use 25a, 25b, 25c, 2406 or 26e with the fixed base. Use 24c or 26c (no CPLB step). See [cplb-fix.md](cplb-fix.md).
 
 ## The design

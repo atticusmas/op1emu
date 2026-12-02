@@ -557,8 +557,8 @@ bfin_fast_selftest (int rounds)
   if (!sbx || mem_ptr (FST_MEM + FST_SIZE - 1) != sbx + FST_SIZE - 1) { printf ("fast: no sandbox\n"); return 2; }
   for (bu32 i = 0; i < FST_SIZE; i += 4) { bu32 v = fst_rand (); memcpy (mem0 + i, &v, 4); }
   long tested = 0, forms = 0, fails = 0, excepts = 0;
-  for (int pass = 0; pass < 3; pass++)
-    for (bu32 k = 0; k < (pass ? 20000u * 10 : 0x10000u); k++)
+  for (int pass = 0; pass < 4; pass++)
+    for (bu32 k = 0; k < (pass == 3 ? 2000u * C8_N : pass ? 20000u * 10 : 0x10000u); k++)
       {
 	struct fins fx;
 	struct dce_x x;
@@ -602,9 +602,24 @@ bfin_fast_selftest (int rounds)
 	    x.w[0] = w0; x.w[1] = w1; x.w[2] = sw[0]; x.w[3] = sw[1]; x.len = 8; x.d0 = want;
 	    x.d1 = dis16[sw[0]]; x.d2 = dis16[sw[1]];
 	  }
-	if (pass == 2 && k == 0)
+	if (pass == 3)
 	  {
-	    printf ("fast: and the 32-bit words: %ld forms, %ld runs (%ld with an exception), %ld differ\n", forms, tested, excepts, fails);
+	    /* the multi-issue forms with a handler of their own (COMBO8 in tools/gen_fast.py): random words with the
+	       form's fixed bits, drawn again until the form's handler is the one picked */
+	    int c = k % C8_N;
+	    do
+	      {
+		for (int j = 0; j < 4; j++)
+		  x.w[j] = (bu16) ((fst_rand () & ~c8_bits[c][2 * j]) | c8_bits[c][2 * j + 1]);
+		x.len = 8; x.d0 = dis32[x.w[0] & 0x3fff]; x.d1 = dis16[x.w[2]]; x.d2 = dis16[x.w[3]];
+	      }
+	    while (c8_find (&x) != c || (x.w[2] && (x.d1 == D_ILL || (x.w[2] & 0xc000) == 0xc000))
+		   || (x.w[3] && (x.d2 == D_ILL || (x.w[3] & 0xc000) == 0xc000)));
+	  }
+	if (pass >= 2 && k == 0)
+	  {
+	    printf (pass == 2 ? "fast: and the 32-bit words: %ld forms, %ld runs (%ld with an exception), %ld differ\n"
+		    : "fast: and the multi-issue words: %ld forms, %ld runs (%ld with an exception), %ld differ\n", forms, tested, excepts, fails);
 	    fflush (stdout);
 	  }
 	fx.x = x;

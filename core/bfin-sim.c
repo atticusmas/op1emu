@@ -670,7 +670,9 @@ dagadd_val (bu64 i, bu64 l, bu64 b, bs32 M)
   return res;
 }
 
-static bu32
+/* emulator-perf: always_inline, so the slots of the block engine's multi-issue handlers (tools/gen_fast.py, COMBO8)
+   and the dspLDST / dagMOD handlers update the I register without a call */
+static inline __attribute__((always_inline)) bu32
 dagadd (SIM_CPU *cpu, int dagno, bs32 M)
 {
   { extern int pa_hazards; void pa_circ (bu32, bu32, bu32, bs32); if (__builtin_expect (pa_hazards, 0)) pa_circ (IREG (dagno), LREG (dagno), BREG (dagno), M); }
@@ -728,7 +730,9 @@ dagsub_val (bu64 i, bu64 l, bu64 b, bs32 M)
   return res;
 }
 
-static bu32
+/* emulator-perf: always_inline, so the slots of the block engine's multi-issue handlers (tools/gen_fast.py, COMBO8)
+   and the dspLDST / dagMOD handlers update the I register without a call */
+static inline __attribute__((always_inline)) bu32
 dagsub (SIM_CPU *cpu, int dagno, bs32 M)
 {
   { extern int pa_hazards; void pa_circ (bu32, bu32, bu32, bs32); if (__builtin_expect (pa_hazards, 0)) pa_circ (IREG (dagno), LREG (dagno), BREG (dagno), -M); }
@@ -4091,8 +4095,10 @@ decode_dsp32mac_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
     }
 }
 
-static void
-decode_dsp32mult_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
+/* emulator-perf: the body always_inline (decode_dsp32mult_0_inl) for the block engine's multi-issue handlers of
+   tools/gen_fast.py's COMBO8, which fix its fields; decode_dsp32mult_0, everyone else's, is the same body */
+static inline __attribute__((always_inline)) void
+decode_dsp32mult_0_inl (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 {
   /* dsp32mult
      +---+---+---+---|---+---+---+---|---+---+---+---|---+---+---+---+
@@ -4198,6 +4204,12 @@ decode_dsp32mult_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       if (v)
 	STORE (ASTATREG (vs), v);
     }
+}
+
+static void
+decode_dsp32mult_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
+{
+  decode_dsp32mult_0_inl (cpu, iw0, iw1);
 }
 
 /* emulator-perf: always_inline, for the block engine's specialized handlers (tools/gen_fast.py) */

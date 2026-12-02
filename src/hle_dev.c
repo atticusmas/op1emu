@@ -85,8 +85,9 @@ static int h_i2c_transfer (u32 pc, void *a)
  * to the keyboard controller (a PSoC on a serial link; the firmware logs "failed to communicate with psoc" when it
  * is not there). Only the key map request (0x41) is answered, as the loader reads it (build_m4_loader.cpp): byte 2
  * the type 0x42, byte 3 the length 8, the map from byte 4, no key down; and the time the unit's answer took
- * (2,158,616 cycles in its log) goes by. Other requests: no answer, at once. */
+ * (2,158,616 cycles in its log) goes by. Other requests: no answer, at once (--kb-answers answers three more). */
 u64 emu_kb_keys_low, emu_kb_keys_high;
+int emu_kb_answers;                  /* --kb-answers: see below, and src/hle_input.c (the battery report at the start) */
 static int h_kb_request (u32 pc, void *a)
 {
   u32 type = DREG (1), answer = mem_read32 (SPREG + 16);
@@ -99,6 +100,34 @@ static int h_kb_request (u32 pc, void *a)
     LOG ("dev: keyboard controller: key map request answered (0x42, 8 bytes)\n");
     ret (1);
     return 1;
+  }
+  /* --kb-answers: the controller's answers to three more requests, as a frame {header, 0, kind, n, n bytes} in the
+     answer buffer (the caller reads the bytes from +4). The formats were read in the firmware; the answers are those
+     of a unit plugged into a computer, as its own logs show them. At once: how long a unit takes is not known.
+       0x05 the link's hello: any answer will do (none: "failed to communicate with psoc"); kind 0x06, no bytes.
+       0x4c the USB-C state: kind 0x4d {0 attached, 0x12 power to source, 0x21 data role device, 0}. Without it the
+            firmware says "no fusb response from psoc_kb, defaulting to USB Device." and goes on as if this came.
+       0x33 the charger's current: kind 0x35 (the only kind usbcontrol takes at the USB start) {0 valid, 50: x 10 mA}:
+            500 mA, which ends the firmware's asking. Without it the main loop asks again every turn from 3 s after
+            the USB start, for good. */
+  if (emu_kb_answers) {
+    static const struct { u8 req, kind, n, b[4]; const char *what; } ans[] = {
+      { 0x05, 0x06, 0, { 0 }, "the link's hello" },
+      { 0x4c, 0x4d, 4, { 0x00, 0x12, 0x21, 0x00 }, "the USB-C state: attached, power to source, data device" },
+      { 0x33, 0x35, 2, { 0x00, 50 }, "the charger's current: 500 mA" } };
+    for (unsigned i = 0; i < sizeof ans / sizeof *ans; i++) {
+      if (type != ans[i].req) continue;
+      if (answer) {
+        u8 msg[8] = { 0x48, 0, ans[i].kind, ans[i].n };      /* 0x48: from the controller (4), the request's tag 8 */
+        memcpy (msg + 4, ans[i].b, ans[i].n);
+        mem_write_buf (answer, msg, 4 + ans[i].n);
+      }
+      static u64 told[3];
+      if (told[i]++ < 3) LOG ("dev: keyboard controller: request 0x%02x answered with 0x%02x (%s; --kb-answers, from %08x)\n",
+                              type, ans[i].kind, ans[i].what, RETSREG);
+      ret (1);
+      return 1;
+    }
   }
   /* any other request: no answer, at once. The real function would send it on the UART and wait out its
      timeout (100 ms at most callers) in a busy loop; request 0x33 comes about every 130 ms from the main thread,

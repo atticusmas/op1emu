@@ -26,6 +26,9 @@
  *   9500 turn 0 3         knob 0 (blue) .. 3 (red), steps (negative the other way)
  *   9900 shot name        the frame buffer to out/shots/name.raw
  *   9950 jack in          a cable into the line input jack (jack out: taken out); see below
+ *   9960 volume 16384     messages of the controller's own (--kb-uart or --kb-answers): see "The controller's own messages"
+ *   9970 battery present 77 30 -123 4000
+ *   9980 power grace
  *   when "TEXT" +MS press 6   an event set off by the firmware's log: MS after the first log line holding TEXT (any
  *                            event of the list but shot and jack; +MS may be left out: at once). Each fires once.
  *   # a comment
@@ -69,6 +72,29 @@
  * pressed) are sent as the controller's 54..57 and make the click as a hand's press does; a turn between the two
  * leaves the click out. A script's shots are taken at their own time as well (at the audio block's poll), not at the
  * main loop's next turn. Off by default: the runs stay as they were.
+ *
+ * The controller's own messages (2026-12-01). Besides keys and turns the controller tells the firmware the volume
+ * knob's level, the battery and the power switch. The formats were read in the firmware and each was seen to work
+ * in the emulator (what a unit sends, and when, is mostly not known):
+ *   volume N            kind 0x45, one triplet {5, N high, N low}: the level, signed 16 bits; 0 mutes, 32767 is
+ *                       full (0 dB, as when no level was ever sent). 32768..65535 count as negative: wrong gains.
+ *                       The firmware's own curve between: 16384 about -9.1 dB, 8192 about -17.2 dB (measured).
+ *   battery S C T I V   kind 0x37, 7 bytes {S, C, T, I high, I low, V high, V low}: S the status (present = 1,
+ *                       removed = 0, dead = 2, or a number 0..255), C the charge in %, T the temperature in
+ *                       degrees C, I the current in mA (signed; + charging), V the voltage in mV. "battery removed"
+ *                       alone sends zeros. Until a report comes the firmware takes it that no battery is in. The
+ *                       firmware asserts on any other length, so the length is always 7.
+ *   power M             kind 0x31, 1 byte: active (0x10), standby (0x12), lowbatt (0x18): a log line only; off
+ *                       (0x14) and charging (0x16): the firmware shuts down and tells the controller 0x51 (with
+ *                       --restart the run then stops: src/hle_dev.c); grace (0x20): the "POWER OFF?" popup, which
+ *                       waits for an off; or a number 0..255 (0x21 closed the popup in the emulator; what it means
+ *                       on a unit is not known; unknown modes are logged by the firmware).
+ * They go on the controller's line, which is modelled with --kb-uart or --kb-answers; without either such a line is
+ * logged and not sent. With --kb-answers alone the line carries only these messages: keys, turns and shots go the
+ * script's own way. --kb-answers (src/hle_dev.c: the controller's answers to the hello, the USB-C state and the
+ * charger's current) also sends one battery report as soon as the line is up: present (1), 100 %, 29 C, +45 mA,
+ * 4.194 V, the figures of a unit's own log line at 60 s. What a unit sends at power on, and which present status it
+ * uses, is not known.
  * --key-log: a line for every record the firmware posts to the key thread (0x8c0b2794) and every count it adds to a
  * knob (0x8c0b294c), with the task that did it: to see when a key arrived, in either mode.
  */
@@ -89,7 +115,7 @@
 int emu_kb_handler;                  /* --kb-handler */
 static u64 kb_held;
 
-enum { EV_DOWN, EV_UP, EV_TURN, EV_SHOT, EV_JACK };
+enum { EV_DOWN, EV_UP, EV_TURN, EV_SHOT, EV_JACK, EV_KB };   /* EV_KB: a message of the controller's own: kind in a, length in b, bytes in name */
 void hle_input_live_init (void);
 struct ev { u64 ms; int kind, a, b; char name[64]; int taken; };
 static struct ev *evs;
@@ -204,6 +230,9 @@ int hle_input_triggers (void) { return ntrig; }
 #define KB_BYTE_CYC  4000                   /* a byte at 1 Mbaud, 8N1: 10 us */
 #define FW_ACCUM     0x8c0b294c             /* (knob, counts): add to a knob's counter */
 int emu_kb_uart, emu_key_log;
+extern int emu_kb_answers;                 /* src/hle_dev.c: the controller's line is modelled with it too */
+#define KB_LINE (emu_kb_uart || emu_kb_answers)
+static int kb_battery_sent;
 u32 emu_kb_uart_delay_us;
 void mmr_add (u32 lo, u32 hi, u32 (*rd) (u32, int, int *), void (*wr) (u32, int, u32, int *), const char *name);
 static struct { u64 t; u8 b; } kbq[8192];   /* bytes on the wire: when each has arrived */
@@ -274,9 +303,32 @@ static void kb_frame (u8 kind, const u8 *pay, int n, u64 at)
   kb_line_free = t;
   kb_frames++; kb_bytes += k;
 }
+/* a message of the controller's own (EV_KB), in words for the log */
+static const char *kb_say (const struct ev *e)
+{
+  static char s[96];
+  const u8 *p = (const u8 *) e->name;
+  if (e->a == 0x45) snprintf (s, sizeof s, "volume %d", (int) (int16_t) (p[1] << 8 | p[2]));
+  else if (e->a == 0x37)
+    snprintf (s, sizeof s, "battery status %u, %u %%, %u C, %d mA, %u mV", p[0], p[1], p[2], (int) (int16_t) (p[3] << 8 | p[4]), p[5] << 8 | p[6]);
+  else if (e->a == 0x31) snprintf (s, sizeof s, "power mode 0x%02x", p[0]);
+  else snprintf (s, sizeof s, "message 0x%02x", e->a);
+  return s;
+}
 /* a script's or the live view's key or turn, as the controller reports it; 0 when it is not the controller's */
 static int kb_send (const struct ev *e, u64 at)
 {
+  if (e->kind == EV_KB) {
+    const u8 *p = (const u8 *) e->name;
+    char hex[64] = "";
+    for (int i = 0; i < e->b && i < 16; i++) snprintf (hex + 3 * i, 4, " %02x", p[i]);
+    kb_frame ((u8) e->a, p, e->b, at);
+    LOG ("input: %.3f s: %s (the controller's message 0x%02x {%s }, on the line at %.6f s)\n", (double) emu_time / CCLK_HZ,
+         kb_say (e), e->a, hex, (double) kb_last_sent / CCLK_HZ);
+    snprintf (hle_input_last, sizeof hle_input_last, "%s at %llu ms", kb_say (e), (unsigned long long) (emu_time / (CCLK_HZ / 1000)));
+    return 1;
+  }
+  if (!emu_kb_uart) return 0;                               /* --kb-answers alone: keys and turns go the script's own way */
   if (e->kind == EV_TURN) {
     int c = 2 * e->b;                                       /* two counts a detent */
     u8 pay[3] = { (u8) ((e->a & 3) + 1), (u8) (c >> 8), (u8) c };
@@ -302,11 +354,16 @@ static int kb_send (const struct ev *e, u64 at)
 static void kb_take_events (void)
 {
   if (!kb_ready ()) { if (!kb_said++) LOG ("input: kb-uart: the controller's UART is not set up yet; keys wait\n"); return; }
+  if (emu_kb_answers && !kb_battery_sent++) {
+    /* --kb-answers: a battery report as soon as the line is up (see the top) */
+    struct ev b = { 0, EV_KB, 0x37, 7, { 1, 100, 29, 0x00, 45, 4194 >> 8, 4194 & 0xff } };
+    kb_send (&b, emu_time);
+  }
   u64 now_ms = emu_time / (CCLK_HZ / 1000);
-  while (lq_head != lq_tail) { kb_send (&lq[lq_head], emu_time); lq_head = (lq_head + 1) % LQ; }
+  if (emu_kb_uart) while (lq_head != lq_tail) { kb_send (&lq[lq_head], emu_time); lq_head = (lq_head + 1) % LQ; }
   for (int i = next_ev; i < nev && evs[i].ms <= now_ms; i++) {
     if (evs[i].taken || evs[i].kind == EV_JACK) continue;
-    if (evs[i].kind == EV_SHOT) { shot (evs[i].name); evs[i].taken = 1; }   /* a shot at its own time too, not at the main loop's turn */
+    if (evs[i].kind == EV_SHOT) { if (emu_kb_uart) { shot (evs[i].name); evs[i].taken = 1; } }   /* a shot at its own time too, not at the main loop's turn */
     else if (kb_send (&evs[i], evs[i].ms * (CCLK_HZ / 1000))) evs[i].taken = 1;
   }
   while (ntq && tq[0].ms <= now_ms) {
@@ -358,7 +415,7 @@ static int h_main_loop (u32 pc, void *a)
     return 1;
   }
   u64 now_ms = emu_time / (CCLK_HZ / 1000);
-  if (emu_kb_uart) kb_take_events ();
+  if (KB_LINE) kb_take_events ();
   struct ev *e, jack_auto = { 0, EV_JACK, 1, 0, "" };
   if (emu_line_in_path && !line_in_jack_done && emu_line_in_jack_ms && now_ms >= emu_line_in_jack_ms) {
     /* --line-in: a cable into the line jack once the unit is up (--line-in-jack MS, 5000 by default: at the first
@@ -369,6 +426,12 @@ static int h_main_loop (u32 pc, void *a)
   }
   while ((e = next_due (now_ms))) {
     if (e->kind == EV_SHOT) { shot (e->name); continue; }
+    if (e->kind == EV_KB) {                                  /* the controller's own message: on its line, or not at all */
+      if (KB_LINE && kb_ready ()) kb_send (e, emu_time);
+      else LOG ("input: %.3f s: %s not sent: %s\n", (double) emu_time / CCLK_HZ, kb_say (e),
+                KB_LINE ? "the controller's line is not up yet" : "the controller's line is modelled only with --kb-uart or --kb-answers");
+      continue;
+    }
     if (e->kind == EV_TURN) {
       u32 addr = KNOB_COUNTS + 4 * (e->a & 3);
       mem_write32 (addr, mem_read32 (addr) + 2 * e->b);
@@ -422,6 +485,58 @@ static int h_main_loop (u32 pc, void *a)
   return 0;
 }
 
+/* a message of the controller's own (see the top): 1 when WHAT is one, its words in ARGS; a mistake stops the run */
+static long kb_num (const char *s, long lo, long hi, const char *line)
+{
+  char *end;
+  long v = strtol (s, &end, 0);
+  if (!*s || *end || v < lo || v > hi) { fprintf (stderr, "input: '%s' is not a number from %ld to %ld: %s\n", s, lo, hi, line); exit (2); }
+  return v;
+}
+static int kb_parse (const char *what, const char *args, struct ev *e, const char *line)
+{
+  char t[6][32];
+  int n = sscanf (args, "%31s %31s %31s %31s %31s %31s", t[0], t[1], t[2], t[3], t[4], t[5]);
+  u8 *p = (u8 *) e->name;
+  if (n < 0) n = 0;
+  if (!strcmp (what, "volume")) {
+    if (n != 1) { fprintf (stderr, "input: volume N (0 mute .. 32767 full): %s\n", line); exit (2); }
+    long v = kb_num (t[0], -32768, 65535, line);
+    e->a = 0x45; e->b = 3;
+    p[0] = 5; p[1] = (u8) (v >> 8); p[2] = (u8) v;
+  }
+  else if (!strcmp (what, "battery")) {
+    /* STATUS [CHARGE TEMP MA MV]: the figures may be left out only for "removed" (zeros) */
+    long st = !strcmp (t[0], "present") ? 1 : !strcmp (t[0], "removed") ? 0 : !strcmp (t[0], "dead") ? 2 : -1;
+    if (n >= 1 && st < 0) st = kb_num (t[0], 0, 255, line);
+    if (!(n == 5 || (n == 1 && st == 0))) {
+      fprintf (stderr, "input: battery present|removed|dead|STATUS CHARGE_PCT TEMP_C CURRENT_MA VOLTAGE_MV: %s\n", line);
+      exit (2);
+    }
+    long c = 0, tc = 0, ma = 0, mv = 0;
+    if (n == 5) {
+      c = kb_num (t[1], 0, 255, line); tc = kb_num (t[2], 0, 255, line);
+      ma = kb_num (t[3], -32768, 32767, line); mv = kb_num (t[4], 0, 65535, line);
+    }
+    e->a = 0x37; e->b = 7;
+    p[0] = (u8) st; p[1] = (u8) c; p[2] = (u8) tc;
+    p[3] = (u8) (ma >> 8); p[4] = (u8) ma; p[5] = (u8) (mv >> 8); p[6] = (u8) mv;
+  }
+  else if (!strcmp (what, "power")) {
+    static const struct { const char *name; u8 mode; } m[] = {
+      { "active", 0x10 }, { "standby", 0x12 }, { "off", 0x14 }, { "charging", 0x16 }, { "lowbatt", 0x18 }, { "grace", 0x20 } };
+    if (n != 1) { fprintf (stderr, "input: power active|standby|off|charging|lowbatt|grace|MODE: %s\n", line); exit (2); }
+    long v = -1;
+    for (unsigned i = 0; i < sizeof m / sizeof *m; i++) if (!strcmp (t[0], m[i].name)) v = m[i].mode;
+    if (v < 0) v = kb_num (t[0], 0, 255, line);
+    e->a = 0x31; e->b = 1;
+    p[0] = (u8) v;
+  }
+  else return 0;
+  e->kind = EV_KB;
+  return 1;
+}
+
 void hle_input_load (const char *path)
 {
   FILE *f = fopen (path, "r");
@@ -450,7 +565,10 @@ void hle_input_load (const char *path)
       n = sscanf (r, "%31s %63s %d", what, arg, &b);
       t->e = (struct ev) { 0, 0, atoi (arg), b, "" };
       if (n < 1) { fprintf (stderr, "input: a when line without its event: %s\n", line); exit (2); }
-      if (!strcmp (what, "down")) t->e.kind = EV_DOWN;
+      int off = 0;
+      sscanf (r, "%*31s %n", &off);
+      if (kb_parse (what, r + off, &t->e, line)) ;
+      else if (!strcmp (what, "down")) t->e.kind = EV_DOWN;
       else if (!strcmp (what, "up")) t->e.kind = EV_UP;
       else if (!strcmp (what, "turn")) t->e.kind = EV_TURN;
       else if (!strcmp (what, "press")) {          /* down now, up 80 ms later: two triggers on one text */
@@ -461,7 +579,7 @@ void hle_input_load (const char *path)
         trigs[ntrig].e.kind = EV_UP;
         trigs[ntrig].delay += 80;
       }
-      else { fprintf (stderr, "input: a when line takes down, up, press or turn: %s\n", line); exit (2); }
+      else { fprintf (stderr, "input: a when line takes down, up, press, turn, volume, battery or power: %s\n", line); exit (2); }
       ntrig++;
       continue;
     }
@@ -469,7 +587,10 @@ void hle_input_load (const char *path)
     if (n < 2) continue;
     if (nev + 2 > cap) { cap = cap ? cap * 2 : 64; evs = realloc (evs, cap * sizeof *evs); }
     struct ev e = { ms, 0, atoi (arg), b, "" };
-    if (!strcmp (what, "down")) e.kind = EV_DOWN;
+    int off = 0;
+    sscanf (line, "%*llu %*31s %n", &off);
+    if (off && kb_parse (what, line + off, &e, line)) ;
+    else if (!strcmp (what, "down")) e.kind = EV_DOWN;
     else if (!strcmp (what, "up")) e.kind = EV_UP;
     else if (!strcmp (what, "turn")) e.kind = EV_TURN;
     else if (!strcmp (what, "shot")) { e.kind = EV_SHOT; snprintf (e.name, sizeof e.name, "%s", arg); }
@@ -496,7 +617,7 @@ void hle_input_live_init (void)
   if (hooked++) return;
   hook_add (MAIN_LOOP_PC, h_main_loop, 0, "input: the main loop");
   hook_add (RETURN_PC, h_return, 0, "input: return");
-  if (emu_kb_uart) {
+  if (KB_LINE) {
     mmr_add (0x20087000, 0x20087040, kb_dma_rd, 0, "UART0 receive DMA (kb-uart)");
     mmr_add (0x20089000, 0x20089040, kb_dma_rd, 0, "UART1 receive DMA (kb-uart)");
   }
@@ -509,5 +630,5 @@ void hle_input_live_init (void)
 void hle_input_report (void)
 {
   if (nev) LOG ("input: %d of %d event(s) done, %llu call(s) into the firmware\n", next_ev, nev, (unsigned long long) calls_made);
-  if (emu_kb_uart) LOG ("input: kb-uart: %llu message(s), %llu byte(s) on the controller's line; %u still on the way\n", (unsigned long long) kb_frames, (unsigned long long) kb_bytes, kbq_tail - kbq_head);
+  if (KB_LINE) LOG ("input: kb-uart: %llu message(s), %llu byte(s) on the controller's line; %u still on the way\n", (unsigned long long) kb_frames, (unsigned long long) kb_bytes, kbq_tail - kbq_head);
 }

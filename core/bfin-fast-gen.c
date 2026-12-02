@@ -43,6 +43,20 @@
   FH_FLUSH \
   INSN_LEN = 0; \
   return 8;
+/* and for a multi-issue form of COMBO8 (tools/gen_fast.py): FH8_STEPS with the slots' decoders in line, s1 and s2
+   each the slot's whole step (empty for a slot that is 0, which FH8_STEPS passes by) */
+#define FH8X_STEPS(call, s1, s2) \
+  BFIN_CPU_STATE.n_stores = 0; PARALLEL_GROUP = BFIN_PARALLEL_NONE; DIS_ALGN_EXPT &= ~1; CYCLE_DELAY = 1; \
+  INSN_LEN = 0; BFIN_CPU_STATE.multi_pc = pc; \
+  PARALLEL_GROUP = BFIN_PARALLEL_GROUP0; INSN_LEN = 8; \
+  call; \
+  PARALLEL_GROUP = BFIN_PARALLEL_GROUP1; \
+  s1 \
+  PARALLEL_GROUP = BFIN_PARALLEL_GROUP2; \
+  s2 \
+  FH_FLUSH \
+  INSN_LEN = 0; \
+  return 8;
 
 /* each body three times: fb* (the steps, inlined), fh* (a plain call of it, returning the length: the
    self-test's), th* (threaded: the body, then the instruction's epilogue and the next instruction's handler,
@@ -3073,6 +3087,403 @@ static inline __attribute__((always_inline)) bu32 fb8_addc (SIM_CPU *cpu, const 
 { bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = f->x.w[1]; (void) iw0; (void) iw1; FH8_STEPS (decode_bfplus_addc (cpu, iw0, iw1)) }
 static bu32 fh8_addc (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8_addc (cpu, f, pc); }
 static int th8_addc (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8_addc (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_0 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x03e0) | 0x0100); decode_dspLDST_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x0fc0) | 0x0000); decode_LDST_0 (cpu, iw0); }) }
+static bu32 fh8x_0 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_0 (cpu, f, pc); }
+static int th8x_0 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_0 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_1 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01f8) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x0800); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_bfplus_mult32 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0000) | 0x0000); decode_dagMODik_0 (cpu, iw0); }, ) }
+static bu32 fh8x_1 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_1 (cpu, f, pc); }
+static int th8x_1 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_1 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_2 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x03e0) | 0x0000); decode_dspLDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_2 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_2 (cpu, f, pc); }
+static int th8x_2 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_2 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_3 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01f8) | 0x0030), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_bfplus_mult32 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x03e0) | 0x0000); decode_dspLDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_3 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_3 (cpu, f, pc); }
+static int th8x_3 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_3 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_4 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x03e0) | 0x01a0); decode_dspLDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_4 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_4 (cpu, f, pc); }
+static int th8x_4 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_4 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_5 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0c00); decode_LDSTii_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_5 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_5 (cpu, f, pc); }
+static int th8x_5 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_5 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_6 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01f8) | 0x0030), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_bfplus_mult32 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x1000); decode_LDSTii_0 (cpu, iw0); }, ) }
+static bu32 fh8x_6 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_6 (cpu, f, pc); }
+static int th8x_6 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_6 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_7 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01f8) | 0x0070), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_bfplus_mult32 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0100); decode_LDST_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x1000); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_7 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_7 (cpu, f, pc); }
+static int th8x_7 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_7 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_8 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0100); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_8 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_8 (cpu, f, pc); }
+static int th8x_8 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_8 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_9 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0800); decode_LDSTii_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_9 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_9 (cpu, f, pc); }
+static int th8x_9 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_9 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_10 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0200); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_10 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_10 (cpu, f, pc); }
+static int th8x_10 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_10 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_11 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x0fc0) | 0x0100); decode_LDST_0 (cpu, iw0); }) }
+static bu32 fh8x_11 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_11 (cpu, f, pc); }
+static int th8x_11 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_11 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_12 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0140); decode_LDST_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x0400); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_12 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_12 (cpu, f, pc); }
+static int th8x_12 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_12 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_13 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0007), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x4000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, ) }
+static bu32 fh8x_13 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_13 (cpu, f, pc); }
+static int th8x_13 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_13 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_14 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01ff) | 0x008c), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32mult_0_inl (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0c00); decode_LDSTii_0 (cpu, iw0); }, ) }
+static bu32 fh8x_14 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_14 (cpu, f, pc); }
+static int th8x_14 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_14 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_15 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, ) }
+static bu32 fh8x_15 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_15 (cpu, f, pc); }
+static int th8x_15 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_15 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_16 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x001f) | 0x0002), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x8000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32shiftimm_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, ) }
+static bu32 fh8x_16 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_16 (cpu, f, pc); }
+static int th8x_16 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_16 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_17 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0c00); decode_LDSTii_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x0fc0) | 0x0500); decode_LDST_0 (cpu, iw0); }) }
+static bu32 fh8x_17 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_17 (cpu, f, pc); }
+static int th8x_17 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_17 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_18 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01f8) | 0x0030), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_bfplus_mult32 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, ) }
+static bu32 fh8x_18 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_18 (cpu, f, pc); }
+static int th8x_18 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_18 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_19 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_19 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_19 (cpu, f, pc); }
+static int th8x_19 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_19 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_20 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01f8) | 0x0030), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_bfplus_mult32 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0100); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_20 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_20 (cpu, f, pc); }
+static int th8x_20 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_20 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_21 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0200); decode_LDST_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x0fc0) | 0x0000); decode_LDST_0 (cpu, iw0); }) }
+static bu32 fh8x_21 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_21 (cpu, f, pc); }
+static int th8x_21 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_21 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_22 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x6000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0000); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_22 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_22 (cpu, f, pc); }
+static int th8x_22 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_22 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_23 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0100); decode_LDST_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_23 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_23 (cpu, f, pc); }
+static int th8x_23 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_23 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_24 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0007), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, ) }
+static bu32 fh8x_24 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_24 (cpu, f, pc); }
+static int th8x_24 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_24 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_25 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0000); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_25 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_25 (cpu, f, pc); }
+static int th8x_25 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_25 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_26 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0208) | 0x0008); decode_LDSTiiFP_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x0fc0) | 0x0200); decode_LDST_0 (cpu, iw0); }) }
+static bu32 fh8x_26 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_26 (cpu, f, pc); }
+static int th8x_26 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_26 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_27 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x001f) | 0x0002), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32shiftimm_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0000); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_27 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_27 (cpu, f, pc); }
+static int th8x_27 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_27 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_28 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0540); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_28 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_28 (cpu, f, pc); }
+static int th8x_28 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_28 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_29 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x001f) | 0x0002), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32shiftimm_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x03e0) | 0x0120); decode_dspLDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_29 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_29 (cpu, f, pc); }
+static int th8x_29 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_29 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_30 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0208) | 0x0000); decode_LDSTiiFP_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x0208) | 0x0000); decode_LDSTiiFP_0 (cpu, iw0); }) }
+static bu32 fh8x_30 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_30 (cpu, f, pc); }
+static int th8x_30 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_30 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_31 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01f8) | 0x0030), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_bfplus_mult32 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0208) | 0x0000); decode_LDSTiiFP_0 (cpu, iw0); }, ) }
+static bu32 fh8x_31 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_31 (cpu, f, pc); }
+static int th8x_31 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_31 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_32 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x03e0) | 0x0000); decode_dspLDST_0 (cpu, iw0); }) }
+static bu32 fh8x_32 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_32 (cpu, f, pc); }
+static int th8x_32 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_32 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_33 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01f8) | 0x0030), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_bfplus_mult32 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x1000); decode_LDSTii_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x0fc0) | 0x0100); decode_LDST_0 (cpu, iw0); }) }
+static bu32 fh8x_33 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_33 (cpu, f, pc); }
+static int th8x_33 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_33 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_34 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0540); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_34 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_34 (cpu, f, pc); }
+static int th8x_34 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_34 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_35 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_35 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_35 (cpu, f, pc); }
+static int th8x_35 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_35 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_36 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0208) | 0x0200); decode_LDSTiiFP_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_36 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_36 (cpu, f, pc); }
+static int th8x_36 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_36 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_37 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }, ) }
+static bu32 fh8x_37 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_37 (cpu, f, pc); }
+static int th8x_37 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_37 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_38 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x4000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x03e0) | 0x0000); decode_dspLDST_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x03e0) | 0x01a0); decode_dspLDST_0 (cpu, iw0); }) }
+static bu32 fh8x_38 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_38 (cpu, f, pc); }
+static int th8x_38 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_38 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_39 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0380) | 0x0180); decode_LDSTpmod_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_39 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_39 (cpu, f, pc); }
+static int th8x_39 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_39 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_40 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x0000) | 0x0000), iw1 = (bu16) ((f->x.w[1] & ~0x0000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (, { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0208) | 0x0008); decode_LDSTiiFP_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x0208) | 0x0000); decode_LDSTiiFP_0 (cpu, iw0); }) }
+static bu32 fh8x_40 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_40 (cpu, f, pc); }
+static int th8x_40 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_40 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_41 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0007), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0000); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_41 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_41 (cpu, f, pc); }
+static int th8x_41 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_41 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_42 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x001f) | 0x0002), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0xc000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32shiftimm_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0800); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_42 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_42 (cpu, f, pc); }
+static int th8x_42 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_42 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_43 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01ff) | 0x0044), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32mult_0_inl (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0200); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_43 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_43 (cpu, f, pc); }
+static int th8x_43 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_43 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_44 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x01f8) | 0x0030), iw1 = (bu16) ((f->x.w[1] & ~0x3800) | 0x2000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_bfplus_mult32 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x0fc0) | 0x0200); decode_LDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_44 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_44 (cpu, f, pc); }
+static int th8x_44 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_44 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_45 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x4000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x1c00) | 0x1000); decode_LDSTii_0 (cpu, iw0); }, { BFIN_CPU_STATE.multi_pc = pc + 6; bu16 iw0 = (bu16) ((f->x.w[3] & ~0x1c00) | 0x0000); decode_LDSTii_0 (cpu, iw0); }) }
+static bu32 fh8x_45 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_45 (cpu, f, pc); }
+static int th8x_45 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_45 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_46 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0002), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0xa000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x03e0) | 0x0200); decode_dspLDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_46 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_46 (cpu, f, pc); }
+static int th8x_46 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_46 (cpu, x, pc); TH_MID (8); }
+static inline __attribute__((always_inline)) bu32 fb8x_47 (SIM_CPU *cpu, const struct fins *f, bu32 pc)
+{ bu16 iw0 = (bu16) ((f->x.w[0] & ~0x003f) | 0x0004), iw1 = (bu16) ((f->x.w[1] & ~0xf000) | 0x0000); (void) iw0; (void) iw1;
+  FH8X_STEPS (decode_dsp32alu_0 (cpu, iw0, iw1), { BFIN_CPU_STATE.multi_pc = pc + 4; bu16 iw0 = (bu16) ((f->x.w[2] & ~0x03e0) | 0x0200); decode_dspLDST_0 (cpu, iw0); }, ) }
+static bu32 fh8x_47 (SIM_CPU *cpu, const struct fins *f, bu32 pc) { return fb8x_47 (cpu, f, pc); }
+static int th8x_47 (SIM_CPU *cpu, const struct fins *x, bu32 pc) { fb8x_47 (cpu, x, pc); TH_MID (8); }
+static fh_fn const fh8x_tab[48] = { fh8x_0, fh8x_1, fh8x_2, fh8x_3, fh8x_4, fh8x_5, fh8x_6, fh8x_7, fh8x_8, fh8x_9, fh8x_10, fh8x_11, fh8x_12, fh8x_13, fh8x_14, fh8x_15, fh8x_16, fh8x_17, fh8x_18, fh8x_19, fh8x_20, fh8x_21, fh8x_22, fh8x_23, fh8x_24, fh8x_25, fh8x_26, fh8x_27, fh8x_28, fh8x_29, fh8x_30, fh8x_31, fh8x_32, fh8x_33, fh8x_34, fh8x_35, fh8x_36, fh8x_37, fh8x_38, fh8x_39, fh8x_40, fh8x_41, fh8x_42, fh8x_43, fh8x_44, fh8x_45, fh8x_46, fh8x_47 };
+static th_fn const th8x_tab[48] = { th8x_0, th8x_1, th8x_2, th8x_3, th8x_4, th8x_5, th8x_6, th8x_7, th8x_8, th8x_9, th8x_10, th8x_11, th8x_12, th8x_13, th8x_14, th8x_15, th8x_16, th8x_17, th8x_18, th8x_19, th8x_20, th8x_21, th8x_22, th8x_23, th8x_24, th8x_25, th8x_26, th8x_27, th8x_28, th8x_29, th8x_30, th8x_31, th8x_32, th8x_33, th8x_34, th8x_35, th8x_36, th8x_37, th8x_38, th8x_39, th8x_40, th8x_41, th8x_42, th8x_43, th8x_44, th8x_45, th8x_46, th8x_47 };
+/* the COMBO8 form of a multi-issue instruction (x->len 8, as dce_decode made it), -1 for none */
+static int
+c8_find (const struct dce_x *x)
+{
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_dspLDST && (x->w[2] & 0x03e0) == 0x0100 && x->d2 == D_LDST && (x->w[3] & 0x0fc0) == 0x0000)
+    return 0;
+  if (x->d0 == D_mult32 && (x->w[0] & 0x01f8) == 0x0000 && (x->w[1] & 0x3800) == 0x0800 && x->d1 == D_dagMODik && (x->w[2] & 0x0000) == 0x0000 && x->w[3] == 0)
+    return 1;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x2000 && x->d1 == D_dspLDST && (x->w[2] & 0x03e0) == 0x0000 && x->w[3] == 0)
+    return 2;
+  if (x->d0 == D_mult32 && (x->w[0] & 0x01f8) == 0x0030 && (x->w[1] & 0x3800) == 0x2000 && x->d1 == D_dspLDST && (x->w[2] & 0x03e0) == 0x0000 && x->w[3] == 0)
+    return 3;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x2000 && x->d1 == D_dspLDST && (x->w[2] & 0x03e0) == 0x01a0 && x->w[3] == 0)
+    return 4;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0c00 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x0000)
+    return 5;
+  if (x->d0 == D_mult32 && (x->w[0] & 0x01f8) == 0x0030 && (x->w[1] & 0x3800) == 0x2000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x1000 && x->w[3] == 0)
+    return 6;
+  if (x->d0 == D_mult32 && (x->w[0] & 0x01f8) == 0x0070 && (x->w[1] & 0x3800) == 0x2000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0100 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x1000)
+    return 7;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0100 && x->w[3] == 0)
+    return 8;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0800 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x0000)
+    return 9;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x2000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0200 && x->w[3] == 0)
+    return 10;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->d2 == D_LDST && (x->w[3] & 0x0fc0) == 0x0100)
+    return 11;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0140 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x0400)
+    return 12;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0007 && (x->w[1] & 0xf000) == 0x4000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->w[3] == 0)
+    return 13;
+  if (x->d0 == D_dsp32mult && (x->w[0] & 0x01ff) == 0x008c && (x->w[1] & 0x3800) == 0x0000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0c00 && x->w[3] == 0)
+    return 14;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x2000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->w[3] == 0)
+    return 15;
+  if (x->d0 == D_dsp32shiftimm && (x->w[0] & 0x001f) == 0x0002 && (x->w[1] & 0xf000) == 0x8000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->w[3] == 0)
+    return 16;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0c00 && x->d2 == D_LDST && (x->w[3] & 0x0fc0) == 0x0500)
+    return 17;
+  if (x->d0 == D_mult32 && (x->w[0] & 0x01f8) == 0x0030 && (x->w[1] & 0x3800) == 0x2000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->w[3] == 0)
+    return 18;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x2000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x0000)
+    return 19;
+  if (x->d0 == D_mult32 && (x->w[0] & 0x01f8) == 0x0030 && (x->w[1] & 0x3800) == 0x2000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0100 && x->w[3] == 0)
+    return 20;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0200 && x->d2 == D_LDST && (x->w[3] & 0x0fc0) == 0x0000)
+    return 21;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x6000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0000 && x->w[3] == 0)
+    return 22;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0100 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x0000)
+    return 23;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0007 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->w[3] == 0)
+    return 24;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x2000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0000 && x->w[3] == 0)
+    return 25;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDSTiiFP && (x->w[2] & 0x0208) == 0x0008 && x->d2 == D_LDST && (x->w[3] & 0x0fc0) == 0x0200)
+    return 26;
+  if (x->d0 == D_dsp32shiftimm && (x->w[0] & 0x001f) == 0x0002 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0000 && x->w[3] == 0)
+    return 27;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x2000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0540 && x->w[3] == 0)
+    return 28;
+  if (x->d0 == D_dsp32shiftimm && (x->w[0] & 0x001f) == 0x0002 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_dspLDST && (x->w[2] & 0x03e0) == 0x0120 && x->w[3] == 0)
+    return 29;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDSTiiFP && (x->w[2] & 0x0208) == 0x0000 && x->d2 == D_LDSTiiFP && (x->w[3] & 0x0208) == 0x0000)
+    return 30;
+  if (x->d0 == D_mult32 && (x->w[0] & 0x01f8) == 0x0030 && (x->w[1] & 0x3800) == 0x2000 && x->d1 == D_LDSTiiFP && (x->w[2] & 0x0208) == 0x0000 && x->w[3] == 0)
+    return 31;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x2000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->d2 == D_dspLDST && (x->w[3] & 0x03e0) == 0x0000)
+    return 32;
+  if (x->d0 == D_mult32 && (x->w[0] & 0x01f8) == 0x0030 && (x->w[1] & 0x3800) == 0x2000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x1000 && x->d2 == D_LDST && (x->w[3] & 0x0fc0) == 0x0100)
+    return 33;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0540 && x->w[3] == 0)
+    return 34;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x0000)
+    return 35;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDSTiiFP && (x->w[2] & 0x0208) == 0x0200 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x0000)
+    return 36;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x0000 && x->w[3] == 0)
+    return 37;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x4000 && x->d1 == D_dspLDST && (x->w[2] & 0x03e0) == 0x0000 && x->d2 == D_dspLDST && (x->w[3] & 0x03e0) == 0x01a0)
+    return 38;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDSTpmod && (x->w[2] & 0x0380) == 0x0180 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x0000)
+    return 39;
+  if (x->d0 == D_MNOP_OR_MAC && (x->w[1] & 0xfe00) == 0x1800 && x->d1 == D_LDSTiiFP && (x->w[2] & 0x0208) == 0x0008 && x->d2 == D_LDSTiiFP && (x->w[3] & 0x0208) == 0x0000)
+    return 40;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0007 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0000 && x->w[3] == 0)
+    return 41;
+  if (x->d0 == D_dsp32shiftimm && (x->w[0] & 0x001f) == 0x0002 && (x->w[1] & 0xf000) == 0xc000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0800 && x->w[3] == 0)
+    return 42;
+  if (x->d0 == D_dsp32mult && (x->w[0] & 0x01ff) == 0x0044 && (x->w[1] & 0x3800) == 0x0000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0200 && x->w[3] == 0)
+    return 43;
+  if (x->d0 == D_mult32 && (x->w[0] & 0x01f8) == 0x0030 && (x->w[1] & 0x3800) == 0x2000 && x->d1 == D_LDST && (x->w[2] & 0x0fc0) == 0x0200 && x->w[3] == 0)
+    return 44;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x4000 && x->d1 == D_LDSTii && (x->w[2] & 0x1c00) == 0x1000 && x->d2 == D_LDSTii && (x->w[3] & 0x1c00) == 0x0000)
+    return 45;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0002 && (x->w[1] & 0xf000) == 0xa000 && x->d1 == D_dspLDST && (x->w[2] & 0x03e0) == 0x0200 && x->w[3] == 0)
+    return 46;
+  if (x->d0 == D_dsp32alu && (x->w[0] & 0x003f) == 0x0004 && (x->w[1] & 0xf000) == 0x0000 && x->d1 == D_dspLDST && (x->w[2] & 0x03e0) == 0x0200 && x->w[3] == 0)
+    return 47;
+  return -1;
+}
+/* for the self-test: each COMBO8 form's fixed bits of the four words (the decoders' own and the fields), as masks
+   and values */
+#define C8_N 48
+static const bu16 c8_bits[C8_N][8] = {
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xffe0, 0x9d00, 0xffc0, 0x9000 },
+  { 0xfffb, 0xca01, 0x3800, 0x0800, 0xfff0, 0x9f60, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x2000, 0xffe0, 0x9c00, 0xffff, 0x0000 },
+  { 0xfffb, 0xca31, 0x3800, 0x2000, 0xffe0, 0x9c00, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x2000, 0xffe0, 0x9da0, 0xffff, 0x0000 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xfc00, 0xac00, 0xfc00, 0xa000 },
+  { 0xfffb, 0xca31, 0x3800, 0x2000, 0xfc00, 0xb000, 0xffff, 0x0000 },
+  { 0xfffb, 0xca71, 0x3800, 0x2000, 0xffc0, 0x9100, 0xfc00, 0xb000 },
+  { 0xffff, 0xcc04, 0xf000, 0x0000, 0xffc0, 0x9100, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x0000, 0xfc00, 0xa800, 0xfc00, 0xa000 },
+  { 0xffff, 0xcc04, 0xf000, 0x2000, 0xffc0, 0x9200, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x0000, 0xfc00, 0xa000, 0xffc0, 0x9100 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xffc0, 0x9140, 0xfc00, 0xa400 },
+  { 0xffff, 0xcc07, 0xf000, 0x4000, 0xfc00, 0xa000, 0xffff, 0x0000 },
+  { 0xffff, 0xca8c, 0x3800, 0x0000, 0xfc00, 0xac00, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x2000, 0xfc00, 0xa000, 0xffff, 0x0000 },
+  { 0xffff, 0xce82, 0xf000, 0x8000, 0xfc00, 0xa000, 0xffff, 0x0000 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xfc00, 0xac00, 0xffc0, 0x9500 },
+  { 0xfffb, 0xca31, 0x3800, 0x2000, 0xfc00, 0xa000, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x2000, 0xfc00, 0xa000, 0xfc00, 0xa000 },
+  { 0xfffb, 0xca31, 0x3800, 0x2000, 0xffc0, 0x9100, 0xffff, 0x0000 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xffc0, 0x9200, 0xffc0, 0x9000 },
+  { 0xffff, 0xcc04, 0xf000, 0x6000, 0xffc0, 0x9000, 0xffff, 0x0000 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xffc0, 0x9100, 0xfc00, 0xa000 },
+  { 0xffff, 0xcc07, 0xf000, 0x0000, 0xfc00, 0xa000, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x2000, 0xffc0, 0x9000, 0xffff, 0x0000 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xfe08, 0xb808, 0xffc0, 0x9200 },
+  { 0xffff, 0xce82, 0xf000, 0x0000, 0xffc0, 0x9000, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x2000, 0xffc0, 0x9540, 0xffff, 0x0000 },
+  { 0xffff, 0xce82, 0xf000, 0x0000, 0xffe0, 0x9d20, 0xffff, 0x0000 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xfe08, 0xb800, 0xfe08, 0xb800 },
+  { 0xfffb, 0xca31, 0x3800, 0x2000, 0xfe08, 0xb800, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x2000, 0xfc00, 0xa000, 0xffe0, 0x9c00 },
+  { 0xfffb, 0xca31, 0x3800, 0x2000, 0xfc00, 0xb000, 0xffc0, 0x9100 },
+  { 0xffff, 0xcc04, 0xf000, 0x0000, 0xffc0, 0x9540, 0xffff, 0x0000 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xfc00, 0xa000, 0xfc00, 0xa000 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xfe08, 0xba00, 0xfc00, 0xa000 },
+  { 0xffff, 0xcc04, 0xf000, 0x0000, 0xfc00, 0xa000, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x4000, 0xffe0, 0x9c00, 0xffe0, 0x9da0 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xf380, 0x8180, 0xfc00, 0xa000 },
+  { 0xffff, 0xc803, 0xfe00, 0x1800, 0xfe08, 0xb808, 0xfe08, 0xb800 },
+  { 0xffff, 0xcc07, 0xf000, 0x0000, 0xffc0, 0x9000, 0xffff, 0x0000 },
+  { 0xffff, 0xce82, 0xf000, 0xc000, 0xffc0, 0x9800, 0xffff, 0x0000 },
+  { 0xffff, 0xca44, 0x3800, 0x0000, 0xffc0, 0x9200, 0xffff, 0x0000 },
+  { 0xfffb, 0xca31, 0x3800, 0x2000, 0xffc0, 0x9200, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x4000, 0xfc00, 0xb000, 0xfc00, 0xa000 },
+  { 0xffff, 0xcc02, 0xf000, 0xa000, 0xffe0, 0x9e00, 0xffff, 0x0000 },
+  { 0xffff, 0xcc04, 0xf000, 0x0000, 0xffe0, 0x9e00, 0xffff, 0x0000 },
+};
 
 /* the decoder of a 16-bit word in a slot of a multi-issue instruction: dispatch16's choice, specialized */
 static void fs_generic (SIM_CPU *cpu, bu16 w, bu32 pc) { dispatch16 (cpu, dis16[w], w, pc); }
@@ -3156,6 +3567,12 @@ fh_pick (const struct dce_x *x)
       case D_SHIFT_OR_ILL: return (x->w[1] & 0x01c0) == 0 ? fh32_dsp32shift : fh_generic;
       }
   if (x->len == 8)
+    {
+      int c = c8_find (x);
+      if (c >= 0)
+        return fh8x_tab[c];
+    }
+  if (x->len == 8)
     switch (x->d0)
       {
       case D_dsp32mac: return fh8_dsp32mac;
@@ -3217,6 +3634,12 @@ th_pick (const struct dce_x *x)
       case D_MNOP_OR_MAC: return (x->w[1] & 0xfe00) == 0x1800 ? th32_MNOP : th32_dsp32mac;
       case D_SHIFT_OR_ILL: return (x->w[1] & 0x01c0) == 0 ? th32_dsp32shift : th_generic_mid;
       }
+  if (x->len == 8)
+    {
+      int c = c8_find (x);
+      if (c >= 0)
+        return th8x_tab[c];
+    }
   if (x->len == 8)
     switch (x->d0)
       {

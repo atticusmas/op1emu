@@ -16,6 +16,7 @@
 static SIM_CPU cpu0;
 SIM_CPU *cpu = &cpu0;
 u64 emu_time, emu_insns;
+u64 fb_due, fb_due_all;           /* emulator-perf: the block engine's deadlines (events, below) */
 FILE *emu_log;
 int emu_verbose;
 char emu_out_dir[512] = "out";
@@ -440,7 +441,7 @@ void cec_hwerr (SIM_CPU *c, int hwerr)
 void cec_latch (SIM_CPU *c, int ivg)
 {
   cec.ilat |= 1 << ivg;
-  cec_pending = 1;
+  cec_pending = 1; fb_due_all = 0;
 }
 
 static u32 ret_reg (int ivg)
@@ -479,13 +480,13 @@ void cec_return (SIM_CPU *c, int ivg)
     void cplb_mode_sync (void);
     cplb_mode_sync ();
   }
-  cec_pending = 1;
+  cec_pending = 1; fb_due_all = 0;
 }
 
-void cec_push_reti (SIM_CPU *c) { cec.ipend &= ~IVG_IRPTEN_B; cec_pending = 1; }
+void cec_push_reti (SIM_CPU *c) { cec.ipend &= ~IVG_IRPTEN_B; cec_pending = 1; fb_due_all = 0; }
 void cec_pop_reti (SIM_CPU *c) { cec.ipend |= IVG_IRPTEN_B; }
 bu32 cec_cli (SIM_CPU *c) { cec_require_supervisor (c); u32 old = cec.imask; imask_write (0); return old; }
-void cec_sti (SIM_CPU *c, bu32 ints) { cec_require_supervisor (c); imask_write (ints); cec_pending = 1; }
+void cec_sti (SIM_CPU *c, bu32 ints) { cec_require_supervisor (c); imask_write (ints); cec_pending = 1; fb_due_all = 0; }
 
 u32 cec_mmr_read (u32 addr)
 {
@@ -505,7 +506,7 @@ void cec_mmr_write (u32 addr, u32 v)
 {
   switch (addr & 0xff) {
   case 0x00: cec.evt_override = v; break;
-  case 0x04: imask_write (v); cec_pending = 1; break;
+  case 0x04: imask_write (v); cec_pending = 1; fb_due_all = 0; break;
   case 0x08: break;                                       /* IPEND is read only */
   case 0x0c: cec.ilat &= ~(v & ~IVG_UNMASKABLE_B); break;  /* write 1 to clear */
   case 0x10: cec.iprio = v; break;
@@ -520,12 +521,18 @@ void cec_mmr_write (u32 addr, u32 v)
 struct event { u64 when; event_fn fn; void *arg; int live; };
 static struct event events[MAX_EVENTS];
 u64 event_next = ~0ull;
+/* emulator-perf (speed): the block engine's deadlines (core/bfin-fast.c, fb_due_set): the clock at which a block's
+   instruction must look at what the run loop checks after it. fb_due: no later than event_next and than the clock
+   by the 65536th instruction; fb_due_all: also 0 while an interrupt is latched (cec_pending) or the emulator stops.
+   Whatever makes one of those due earlier lowers them (fb_due_lower; fb_due_all 0 with cec_pending or stop_flag) */
+static inline void fb_due_lower (u64 t) { if (t < fb_due) fb_due = t; if (t < fb_due_all) fb_due_all = t; }
 
 static void event_recompute (void)
 {
   event_next = ~0ull;
   for (int i = 0; i < MAX_EVENTS; i++)
     if (events[i].live && events[i].when < event_next) event_next = events[i].when;
+  fb_due_lower (event_next);
 }
 
 int event_at (u64 when, event_fn fn, void *arg)
@@ -534,6 +541,7 @@ int event_at (u64 when, event_fn fn, void *arg)
     if (!events[i].live) {
       events[i] = (struct event) { when, fn, arg, 1 };
       if (when < event_next) event_next = when;
+      fb_due_lower (event_next);
       return i;
     }
   emu_stop ("too many events");
@@ -1135,7 +1143,7 @@ void emu_stop (const char *why, ...)
   va_start (ap, why);
   vsnprintf (stop_why, sizeof stop_why, why, ap);
   va_end (ap);
-  stop_flag = 1;
+  stop_flag = 1; fb_due_all = 0;
 }
 
 void emu_dump_state (FILE *f)

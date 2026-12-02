@@ -25,7 +25,7 @@ extern bu32 ring[4096];
 extern int stop_flag;
 extern unsigned char *hook_page;
 extern int emu_rom_real;
-extern uint64_t emu_insns, event_next;
+extern uint64_t emu_insns, event_next, fb_due, fb_due_all;
 extern volatile int cec_pending;
 void cec_check (void);
 void events_run (void);
@@ -148,6 +148,31 @@ static int th_dispatch (SIM_CPU *cpu, const struct fins *x, bu32 pc);
 static int th_again (SIM_CPU *cpu, const struct fins *x, bu32 pc);
 static int th_slow (SIM_CPU *cpu, const struct fins *x, bu32 pc);
 static int th_mid_lb (SIM_CPU *cpu, const struct fins *x, bu32 pc);
+static int th_due (SIM_CPU *cpu, const struct fins *x, bu32 pc);
+static int th_due_pure (SIM_CPU *cpu, const struct fins *x, bu32 pc);
+static int th_due_last (SIM_CPU *cpu, const struct fins *x, bu32 pc);
+
+/* emulator-perf (speed): one test of the clock in an epilogue, for the run loop's four (an event due, an interrupt
+   latched, the 65536th instruction, a stop). fb_due and fb_due_all (src/emu.c) are set here from the state as it is
+   and lowered by whatever makes a test due earlier (an event scheduled; fb_due_all to 0 when cec_pending or stop_flag
+   is set). The clock goes up by at least one an instruction (every CYCLE_DELAY and bfin_dly at least 1, checked at
+   bfin_fast_run's start: fb_due_ok; stalls and idle only add) while the count goes up by one, so by the 65536th
+   instruction the clock has reached fb_due. Hence: when any of the four is due after an instruction, emu_time >=
+   fb_due_all (and emu_time >= fb_due for the two a PURE handler tests); the converse need not hold, and the epilogue's
+   slow side (th_due, th_due_pure, th_due_last) makes the old tests themselves first and, when none is due, goes on
+   exactly as the old epilogue did, with the deadlines set again. */
+static int fb_due_ok;
+static inline void
+fb_due_set (void)
+{
+  uint64_t t = emu_time + (0x10000 - (emu_insns & 0xffff));
+  if (event_next < t)
+    t = event_next;
+  if (__builtin_expect (!fb_due_ok, 0))
+    t = 0;
+  fb_due = t;
+  fb_due_all = (cec_pending != 0) | (stop_flag != 0) ? 0 : t;
+}
 
 /* The epilogue of an instruction in a block's middle: one that cannot end a block (fb_ends), so did_jump is not set
    by it (only an instruction that ends a block sets it; an exception leaves by longjmp) and its length is its
@@ -164,8 +189,8 @@ static int th_mid_lb (SIM_CPU *cpu, const struct fins *x, bu32 pc);
     PCREG = pc + len_; \
     emu_time += CYCLE_DELAY; \
     emu_insns++; \
-    if (__builtin_expect ((emu_time >= event_next) | (cec_pending != 0) | ((emu_insns & 0xffff) == 0) | (stop_flag != 0), 0)) \
-      TH_TAIL return th_slow (cpu, x, pc); \
+    if (__builtin_expect (emu_time >= fb_due_all, 0)) \
+      TH_TAIL return th_due (cpu, x, pc); \
     if (__builtin_expect (emu_code_gen[pc >> 12] != x->gen, 0)) \
       TH_TAIL return th_dispatch (cpu, x, pc); \
     x++; \
@@ -186,8 +211,8 @@ static int th_mid_lb (SIM_CPU *cpu, const struct fins *x, bu32 pc);
     PCREG = pc + len_; \
     emu_time += CYCLE_DELAY; \
     emu_insns++; \
-    if (__builtin_expect ((emu_time >= event_next) | ((emu_insns & 0xffff) == 0), 0)) \
-      TH_TAIL return th_slow (cpu, x, pc); \
+    if (__builtin_expect (emu_time >= fb_due, 0)) \
+      TH_TAIL return th_due_pure (cpu, x, pc); \
     x++; \
     pc += len_; \
     ring[emu_insns & 4095] = pc; \
@@ -218,14 +243,8 @@ static int th_mid_lb (SIM_CPU *cpu, const struct fins *x, bu32 pc);
       } \
     emu_time += CYCLE_DELAY; \
     emu_insns++; \
-    if (__builtin_expect (emu_time >= event_next, 0)) \
-      events_run (); \
-    if (__builtin_expect (cec_pending, 0)) \
-      cec_check (); \
-    if (__builtin_expect ((emu_insns & 0xffff) == 0, 0)) \
-      return 0; \
-    if (__builtin_expect (stop_flag, 0)) \
-      return 2; \
+    if (__builtin_expect (emu_time >= fb_due_all, 0)) \
+      TH_TAIL return th_due_last (cpu, x, pc); \
     TH_TAIL return th_again (cpu, x, pc); \
   } while (0)
 
@@ -266,12 +285,57 @@ th_slow (SIM_CPU *cpu, const struct fins *x, bu32 pc)
     return 0;
   if (stop_flag)
     return 2;
+  fb_due_set ();
   if (PCREG != pc + len || fb_epoch != x->epoch || emu_code_gen[pc >> 12] != x->gen)
     TH_TAIL return th_again (cpu, x, pc);
   x++;
   pc += len;
   ring[emu_insns & 4095] = pc;
   TH_TAIL return x->h (cpu, x, pc);
+}
+
+/* (speed) TH_MID's slow side: its old tests; none due, what it did then (the deadlines set again) */
+static int
+th_due (SIM_CPU *cpu, const struct fins *x, bu32 pc)
+{
+  if ((emu_time >= event_next) | (cec_pending != 0) | ((emu_insns & 0xffff) == 0) | (stop_flag != 0))
+    TH_TAIL return th_slow (cpu, x, pc);
+  fb_due_set ();
+  if (__builtin_expect (emu_code_gen[pc >> 12] != x->gen, 0))
+    TH_TAIL return th_dispatch (cpu, x, pc);
+  bu32 len = PCREG - pc;              /* TH_MID's len_: it set PCREG to pc + len_ */
+  x++;
+  pc += len;
+  ring[emu_insns & 4095] = pc;
+  TH_TAIL return x->h (cpu, x, pc);
+}
+/* TH_MID_PURE's */
+static int
+th_due_pure (SIM_CPU *cpu, const struct fins *x, bu32 pc)
+{
+  if ((emu_time >= event_next) | ((emu_insns & 0xffff) == 0))
+    TH_TAIL return th_slow (cpu, x, pc);
+  fb_due_set ();
+  bu32 len = PCREG - pc;
+  x++;
+  pc += len;
+  ring[emu_insns & 4095] = pc;
+  TH_TAIL return x->h (cpu, x, pc);
+}
+/* TH_LAST's: its old steps */
+static int
+th_due_last (SIM_CPU *cpu, const struct fins *x, bu32 pc)
+{
+  if (__builtin_expect (emu_time >= event_next, 0))
+    events_run ();
+  if (__builtin_expect (cec_pending, 0))
+    cec_check ();
+  if (__builtin_expect ((emu_insns & 0xffff) == 0, 0))
+    return 0;
+  if (__builtin_expect (stop_flag, 0))
+    return 2;
+  fb_due_set ();
+  TH_TAIL return th_again (cpu, x, pc);
 }
 
 /* the next block, after an instruction x at pc of a block: when the PC is that block's own first instruction (a
@@ -480,6 +544,13 @@ th_dispatch (SIM_CPU *cpu, const struct fins *from, bu32 unused_pc)
 int
 bfin_fast_run (SIM_CPU *cpu)
 {
+  /* (speed) the deadlines from the state as it is: the clock, the count, the events, cec_pending and stop_flag may
+     have been set anyhow since the engine last ran; and whether every cycle count is at least one (fb_due_set) */
+  int ok = 1;
+  for (int i = 0; i < DLY_N; i++)
+    ok &= bfin_dly[i] >= 1;
+  fb_due_ok = ok;
+  fb_due_set ();
   return th_dispatch (cpu, 0, 0);
 }
 
@@ -557,8 +628,8 @@ bfin_fast_selftest (int rounds)
   if (!sbx || mem_ptr (FST_MEM + FST_SIZE - 1) != sbx + FST_SIZE - 1) { printf ("fast: no sandbox\n"); return 2; }
   for (bu32 i = 0; i < FST_SIZE; i += 4) { bu32 v = fst_rand (); memcpy (mem0 + i, &v, 4); }
   long tested = 0, forms = 0, fails = 0, excepts = 0;
-  for (int pass = 0; pass < 3; pass++)
-    for (bu32 k = 0; k < (pass ? 20000u * 10 : 0x10000u); k++)
+  for (int pass = 0; pass < 4; pass++)
+    for (bu32 k = 0; k < (pass == 3 ? 2000u * C8_N : pass ? 20000u * 10 : 0x10000u); k++)
       {
 	struct fins fx;
 	struct dce_x x;
@@ -602,9 +673,24 @@ bfin_fast_selftest (int rounds)
 	    x.w[0] = w0; x.w[1] = w1; x.w[2] = sw[0]; x.w[3] = sw[1]; x.len = 8; x.d0 = want;
 	    x.d1 = dis16[sw[0]]; x.d2 = dis16[sw[1]];
 	  }
-	if (pass == 2 && k == 0)
+	if (pass == 3)
 	  {
-	    printf ("fast: and the 32-bit words: %ld forms, %ld runs (%ld with an exception), %ld differ\n", forms, tested, excepts, fails);
+	    /* the multi-issue forms with a handler of their own (COMBO8 in tools/gen_fast.py): random words with the
+	       form's fixed bits, drawn again until the form's handler is the one picked */
+	    int c = k % C8_N;
+	    do
+	      {
+		for (int j = 0; j < 4; j++)
+		  x.w[j] = (bu16) ((fst_rand () & ~c8_bits[c][2 * j]) | c8_bits[c][2 * j + 1]);
+		x.len = 8; x.d0 = dis32[x.w[0] & 0x3fff]; x.d1 = dis16[x.w[2]]; x.d2 = dis16[x.w[3]];
+	      }
+	    while (c8_find (&x) != c || (x.w[2] && (x.d1 == D_ILL || (x.w[2] & 0xc000) == 0xc000))
+		   || (x.w[3] && (x.d2 == D_ILL || (x.w[3] & 0xc000) == 0xc000)));
+	  }
+	if (pass >= 2 && k == 0)
+	  {
+	    printf (pass == 2 ? "fast: and the 32-bit words: %ld forms, %ld runs (%ld with an exception), %ld differ\n"
+		    : "fast: and the multi-issue words: %ld forms, %ld runs (%ld with an exception), %ld differ\n", forms, tested, excepts, fails);
 	    fflush (stdout);
 	  }
 	fx.x = x;

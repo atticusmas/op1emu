@@ -52,5 +52,24 @@ pgo: $(SRC) $(HDR)
 	rm -rf pgo/run pgo/op1emu-gen pgo/op1emu-gen.dSYM
 	rm -f op1emu && $(MAKE) op1emu
 
+# the self-tests that need no firmware and two instructions with known answers (docs/emulator.md), about a minute;
+# CONTRIBUTING.md has the long ones. A self-test passes when it exits 0 and its last line is the one given.
+T = t () { o=$$(./op1emu $$1 2>&1); r=$$?; l=$$(printf '%s\n' "$$o" | tail -1); echo "$$l"; \
+  [ $$r = 0 ] && printf '%s\n' "$$l" | grep -qx "$$2" || { printf '%s\n' "$$o" | tail -20; echo "check: $$1: FAILED"; exit 1; }; }; t
+X = x () { l=$$(./op1emu --exec-test $$1 2>/dev/null | grep '^R0='); echo "exec-test $$1: $$l"; \
+  printf '%s\n' "$$l" | grep -q " $$2 \|^$$2 " || { echo "check: exec-test $$1: FAILED, expected $$2"; exit 1; }; }; x
+.PHONY: check
+check: op1emu
+	@$(T) "--self-test mult" "mult32: [0-9]* cases, 0 mismatches"
+	@$(T) "--self-test cplb" "cplb: 0 failure(s)"
+	@$(T) "--self-test slots" "slots: all right"
+	@$(T) "--self-test rnd" "rnd: [0-9]* cases .*, 0 wrong .*"
+	@$(T) "--self-test fast 1" "fast: [0-9]* forms, .*, 0 differ"
+	@$(T) "--self-test parity" "76 checks, 0 failed"
+	@$(T) "--self-test msi" "25 checks, 0 failed"
+	@$(T) "--self-test wbuf" "29 checks, 0 failed"
+	@$(X) "c331 20d3 0 0 8c 92492493" "R3=00000050"
+	@$(X) "cc22 0005 8c28 8229 00050009 0 0 0 0 ffffffff" "R0=00080005"
+
 clean:
 	rm -f op1emu

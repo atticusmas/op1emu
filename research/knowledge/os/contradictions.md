@@ -11,6 +11,10 @@ Every disagreement found while compiling the atlas (2026-11-24), by topic: what 
 - SPORT0 is at `0x2004e000`/`0x2004e080`; its DMA channels are at `0x2007e000`/`0x2007f000` (older notes swap them) ([audio](#audio)).
 - Comment-only addresses in Faust's and open-field's sources may be OS 1.7.0's: never take one as 1.7.3 without a check ([open-field](#open-field-and-other-authors-sources)).
 
+## Sequencers
+
+- **Does shift going down stop ENDLESS's player?** (2026-12-01) sequencers.md's player table and functions.md's row of `0x8c0b85ee` (2026-11-30, read for loom): "38: stops the player; the sequence does not play while shift is held". The read of 2026-12-01 (`0x8c0b85ee` with `0x8fc93da8`): it calls the player's stop only in the crank mode (shift + blue right); otherwise it only sets the player's byte +8, and a held key or HOLD keeps the sequence playing under shift (emulator run m4-probe-undo). **Settled (read and seen)**: the stop is the crank mode's alone. Both rows corrected.
+
 ## Tape
 
 - **`0x11905a0c` is the speed, not only its sign** (2026-11-26). Earlier rows (deck, hasis's addrs.h "signed speed", lanes) read it for its sign. The L1 block driver (`0x11a08014`) writes into it, every block, the speed it plays: Q27 signed (the table's entry, or the outside clock's rate), its size at `0x11905a14`. Both readings work for the sign; **right: the speed in Q27** (read; tape.md "speedlock").
@@ -145,7 +149,7 @@ Every disagreement found while compiling the atlas (2026-11-24), by topic: what 
 - **"Its last five changes"** (docs/changes.md): the input places are the 8th to 12th of 58, not the last five.
 - **Texts limit.** docs/packs.md: 64 texts on pages in all; docs/base.md and level-4.md (base 32): 512 for all packs, 256 for one. The level docs are newer.
 - **Pack room.** The profiles: `reserved_bytes` 2,097,152 at `module_base` `0x8d2e4234`; the room is 2,031,616: the loader takes the first 64 KiB, packs are linked at `0x8d2f4234`. No conflict.
-- **zcap's state.** op1f-packs/zcap/README.md and packs-status.md: never tried on a unit, v1 with 7 places. In fact zcap 2 (no places) ran on the unit on 2026-11-24 (captures in `unit/capture/`), and its `mmr` step froze the unit.
+- **zcap's state.** op1f-packs/zcap/README.md and packs-status.md: never tried on a unit, v1 with 7 places. In fact zcap 2 (no places) ran on the unit on 2026-11-24 (captures in `capture/`), and its `mmr` step froze the unit.
 - **deck v19's frame cost.** packs-status.md: not proven; deck's README: the unit's log gave 1.11 M cycles a frame on average, 2.46 M at most.
 - **The OS heap.** firmware-facts: the 20 MiB fill at `0x8c0e4234`; with open-field the loader shortens the allocator's size to 18 MiB (`0x8d4e4260` set to `0x01200000`). Consistent: the fill is 20 MiB, 2 MiB of it is open-field's.
 - **Function names that differ between pages** (same addresses): `0x8c0c1dd0` tape_saver (open-field) / tape_model (Faust); `0x8d4f24dc` tape_set / db_set; `0x8d4f2b80` tape_root / tape_doc; `0x8d505390` build / build_producer; `0x8d4f3b9c` set_params / set_params_doc; `0x8d4f3c24` set_active / set_active_doc; `0x8fca1ed2` notify (it is also the tempo controller's redraw request: a general change notice); `0x8fc25abc`'s third argument align / kind. Two `restart`s (`0x8c0df868 (code, delay_ms)`, the door's; `0x8fc9e868 (void)`, the sequencer's) and two `free`s (`0x8fcc6c30` the screens' heap, `0x8d4e63cc` operator new's pair).
@@ -202,3 +206,18 @@ Every disagreement found while compiling the atlas (2026-11-24), by topic: what 
 | What CC 78 moves | midi-usb.md (lfo-hero, TE's guide): "tape record level", taken as the red knob's value | the read of 2026-11-30: it writes the two record gains, not the knob's trim `0x8401021c` | **settled (read)**: same effect on the sound, but the knob keeps its own number and takes over again at its next turn | 2026-11-30 |
 | What `0x8fc91c98` is | functions.md and tape.md from markers' comment (hasis field-packs (private)): "STOP: back to start / loop in", a caller of set-position | keys-input.md's MIDI-in row (2026-11-24): the target of MIDI real-time start 0xFA; and the read of 2026-11-30: it gets the loop's in, calls set-position, saves, plays and writes the record state 8 | **settled 2026-11-30 (read): MIDI start.** STOP's seek to the loop's in is inside TE's STOP function `0x8c0cd9e8` (call site `0x8c0cdaf4`), reached from key 35's handler `0x8c0cedb4`; `bfin_callers` lists both among set-position's 25 call sites |
 | Where shift + STOP acts | the gesture registry's TE row (2026-11-28) and keys-input.md: "shift + stop: the tape grid's level" on any screen | the emulator, 2026-11-30 (watch on the grid word): the step is the tape controller's, on the tape screen only; on the synth screen nothing is written | **settled 2026-11-30 (seen): the tape screen only**; `scripts/gestures/te.json` corrected |
+
+## Audio: is a pack engine rendered after TE's envelope has faded? (settled 2026-12-02)
+
+- research/reports/2026-12-01/organ-perf.md ("The real lever") and an audio.md row of 2026-12-02 said the firmware renders every voice a sound has used, every block, forever, and that organ paid for voices TE had faded. synth-sampler.md's row of `0x8f01a4e0` says the same of TE's sampler ("also silent ones").
+- **Settled: no.** The synth stage renders a voice only while its active byte (`0x11902dd0 + voice`) is set, and clears the byte in the block where the amp envelope ends (read, and seen with `--watch` in runs `vfade-r10688` / `vfade-r64`). The renders the organ report counted were a release of 64 (31 s long, still -61 dBFS 11 s after the key-up), not silence. A voice in the sampler's "silent" case is one whose envelope still runs. audio.md, "When TE stops rendering a voice".
+
+## ENDLESS's crank mode switch (2026-12-02)
+
+- sequencers.md said entry 4 (shift + blue right) calls "the timing parameter's setter". The sweep of `0x8c0b8330` (2026-12-02) shows the setter `0x8c0b6900` called on the parameter at controller +0xa8, which the parameter table names HOLD's, with the value 0. **Settled by reading**: HOLD's parameter; sequencers.md fixed. Not yet seen in a run (whether HOLD's knob shows 0 after crank on).
+
+## TE's delete: which tape it loads next (2026-12-02)
+
+- tape.md (2026-11-30, read) says the delete handler marks current "the nearest row below with a label and the same type, else the nearest above". In the emulator (vtape 5's `vt5-del-row3-own`, slots 1, 2, 4-8 named, slot 3 deleted) TE logged `delete tape 2` then `load_tape 1`: the row above. Either "below" in the read meant the lower index, or the order is the other way. **Settled 2026-12-02 (vtape 6): the row above first** (the lower index), then from the last row down to the one after the deleted, then the first labelled row of any type; read in full at `0x8c0d8560` and seen with no row above (slot 1 deleted -> slot 8 loaded, `vt5-del-row1`). tape.md, "vtape 6".
+
+- **Does a wagons effect page on the master mute the output? (2026-12-02)** The sound-fails report (os/audio.md, its row now struck) read the soak's silent notes with BOOST or JUNEAUX on the master as a mute by wagons' page. **Right: no mute.** The same keys are silent with the master's effect off; BOOST's Q15 input turns a silent input's -117 dBFS DC into exact zero; sounding notes pass BOOST and wagons' page in the emulator, and the owner's unit test found no silencing. The draft for hasis is marked not a bug.

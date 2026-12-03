@@ -1,8 +1,8 @@
 # An emulator of the OP-1 Field (built 2026-11-23/24, overnight)
 
-Goal: run the exact image on the owner's unit (`unit/install-folder/open-field-os.ldr`, OS 1.7.3 with open-field's loader, SHA-256 `ccbabb28…dfe7`, the `output.sha256` of `install-page/builder/loader.json` and the image in `plan.json`) on this Mac, so packs can be tested end to end without the device.
+Goal: run the exact image on the owner's unit (`firmware/open-field-os.ldr`, OS 1.7.3 with open-field's loader, SHA-256 `ccbabb28…dfe7`, the `output.sha256` of `install-page/builder/loader.json` and the image in `plan.json`) on this Mac, so packs can be tested end to end without the device.
 
-The code is in `emulator/` (not in any git repository; `/emulator/` is in `.git/info/exclude`). Its README says how to build and run it. Nothing in it touches the unit.
+The code is in `emulator/`. Its README says how to build and run it. Nothing in it touches the unit.
 
 ## Where it stands (2026-11-24, 15:30)
 
@@ -28,7 +28,7 @@ What it is **not** yet: the stand-in for the unit's factory content is invented 
 ## How to run it
 
 ```bash
-cd emulator && make && /opt/homebrew/bin/python3.12 -I tools/make_disk.py
+cd emulator && make && python3 -I tools/make_disk.py
 ```
 
 ```bash
@@ -36,7 +36,7 @@ cd emulator && ./run.sh 300 --max 40000000000 --frames 100 --input input/meter-p
 ```
 
 ```bash
-cd emulator && ../scripts/.venv/bin/python tools/frames_png.py out/shots out/shots
+cd emulator && ../.venv/bin/python tools/frames_png.py out/shots out/shots
 ```
 
 `run.sh SECONDS [options]` copies `disk/` to `out/disk` (a fresh disk each run) and boots for at most that long on the host. Outputs:
@@ -75,7 +75,7 @@ emulator/live.sh
 - `op1emu --live SOCKET` (`emulator/src/live.c`): the emulator listens on a Unix socket. The first connection sees the boot (frames, log lines). At the unit's 6.000 s (`--live-fork-ms`) the process forks: the child carries on as the first session; the parent stays frozen there and forks a new session for every later connection (the server's restart). A session clones the disk (APFS clone, instant), opens the firmware's open files again in the clone at the same place, and writes its own logs and `audio.wav` in `out/live/s-PID/`.
 - Messages out: 'F' a frame (the unit's ms, 480 x 216 RGB565 row-major) only when the frame handed to the display changed, checked at most 120 times a unit second; 'A' 8 blocks of sound (16-bit stereo); 'S' status JSON; 'L' a log line. In: `down N`, `up N`, `turn K S`, `quit`, handed to the key thread at the next turn of the main thread's loop (every 8 ms of the unit's time) by the path `--input` uses.
 - Pacing: a session's unit time never runs ahead of the wall clock (the emulator sleeps inside IDLE's skip and between 65536-instruction slices); behind it, it runs flat out and makes up at most 250 ms. Nothing the emulator computes changes: no event is added, only the host's sleeping.
-- `emulator/tools/live_server.py` (standard library only): runs a copy of `op1emu` (`out/live/op1emu`, so a rebuild never touches a running view), serves `emulator/web/`, bridges the WebSocket (`ws`, relative to the page: frames zlib'd, sound as is), downloads the WAV, releases a viewer's held keys when it goes, kills the old session on restart, serialises restarts (one at a time, one a second).
+- `emulator/tools/live_server.py` (standard library only): runs a copy of the emulator in `out/live/`, under `--bin`'s own file name (`out/live/op1emu` by default; `--bin op1emu-c9` runs `out/live/op1emu-c9`, so a tool that looks for `out/live/op1emu` among the processes will miss it), so a rebuild never touches a running view, serves `emulator/web/`, bridges the WebSocket (`ws`, relative to the page: frames zlib'd, sound as is), downloads the WAV, releases a viewer's held keys when it goes, kills the old session on restart, serialises restarts (one at a time, one a second).
 
 ### Keys: the firmware's numbers, with the evidence
 
@@ -251,12 +251,12 @@ A faster op1emu that computes exactly what `emulator/stable/op1emu` computes, ma
 
 ## Fidelity against the unit (2026-11-24)
 
-The capture of 2026-11-24 (research/unit-capture.md; `unit/capture/2026-11-24/` the ROM, `unit/capture/2026-11-24-run2/` L1, scratch, L2, DDR, a shot and 1,187 log lines, taken on the tape screen with the tape stopped at the unit's 79.8 s, zcap in zprobe's place) against the emulator. Everything of the unit stays in `unit/`; the emulator reads it from there.
+The capture of 2026-11-24 (research/unit-capture.md; `capture/2026-11-24/` the ROM, `capture/2026-11-24-run2/` L1, scratch, L2, DDR, a shot and 1,187 log lines, taken on the tape screen with the tape stopped at the unit's 79.8 s, zcap in zprobe's place) against the emulator. Everything of the unit stays in `unit/`; the emulator reads it from there.
 
 ### The boot ROM's own code (`--rom FILE`)
 
 ```bash
-cd emulator && ./op1emu --rom ../unit/capture/2026-11-24/memory/rom.bin --syms syms.txt --disk out/disk ../unit/install-folder/open-field-os.ldr
+cd emulator && ./op1emu --rom ../capture/2026-11-24/memory/rom.bin --syms syms.txt --disk out/disk ../firmware/open-field-os.ldr
 ```
 
 - `--rom FILE` maps the owner's capture of the ROM (512 KiB at `0x04000000`, as the firmware's CPLBs map it) and runs its code for every call into it: src/rom.c is not used, but the OTP calls (they drive the OTP controller, not modelled; the serial stays made up). Without `--rom` src/rom.c answers, as before: the default, and the only way for anyone without their own capture (the ROM is Analog Devices'; it is in no file of the emulator). `tools/live_server.py --rom FILE` passes it on.
@@ -297,14 +297,14 @@ With these the boot log, every frame and every shot of the speed bench's script 
 ### The memory at the capture's moment, page by page
 
 ```bash
-cd emulator && ./op1emu --syms syms.txt --disk DISK --dump-at 79800 DUMPDIR --max 11500000000 ../unit/install-folder/open-field-os.ldr
+cd emulator && ./op1emu --syms syms.txt --disk DISK --dump-at 79800 DUMPDIR --max 11500000000 ../firmware/open-field-os.ldr
 ```
 
 ```bash
-cd emulator && python3 -I tools/capture_diff.py ../unit/capture/2026-11-24-run2 DUMPDIR --regions REGIONS
+cd emulator && python3 -I tools/capture_diff.py ../capture/2026-11-24-run2 DUMPDIR --regions REGIONS
 ```
 
-`--dump-at MS DIR` writes the capture's regions in its formats (`memory/l1a.bin`, `l1b.bin`, `scratch.bin`, `l2.bin`, `ddr.bin`, `ddr-hashes.bin`, `partition-table.bin`, `shots/tape.raw`, `info.txt` with the tasks). `tools/capture_diff.py` compares a capture with a dump (no data of the unit in it). The disk: the unit's copy of the morning (`unit/dump/2026-11-24`) with the packs the unit ran at the capture (found in its log and its DDR): deck 17 (the dump's), meter 8, beignet 2, zcap 2, no zprobe; sound on; the dump at 79.8 s like the capture's memory step.
+`--dump-at MS DIR` writes the capture's regions in its formats (`memory/l1a.bin`, `l1b.bin`, `scratch.bin`, `l2.bin`, `ddr.bin`, `ddr-hashes.bin`, `partition-table.bin`, `shots/tape.raw`, `info.txt` with the tasks). `tools/capture_diff.py` compares a capture with a dump (no data of the unit in it). The disk: the unit's copy of the morning (`dump/2026-11-24`) with the packs the unit ran at the capture (found in its log and its DDR): deck 17 (the dump's), meter 8, beignet 2, zcap 2, no zprobe; sound on; the dump at 79.8 s like the capture's memory step.
 
 | DDR, 65,536 pages of 4 KiB | Pages | Why |
 | --- | --- | --- |
@@ -340,7 +340,7 @@ Request 0x33, every turn of the main loop (`0x8c0dcd2a`), belongs to `UsbControl
 
 ### For the owner: what to try
 
-- `emulator/live.sh` as before (rom.c). To run the ROM's own code: `python3 -I tools/live_server.py --rom ../unit/capture/2026-11-24/memory/rom.bin` (stop the other server first).
+- `emulator/live.sh` as before (rom.c). To run the ROM's own code: `python3 -I tools/live_server.py --rom ../capture/2026-11-24/memory/rom.bin` (stop the other server first).
 - Shift + tape: TE's tape browser, as on the unit.
 - The clock: the log's `rtc` line reads the Mac's date and time (on the minute; the first at the start).
 - The volume knob on the page: wheel or drag, the level of the browser's sound.
@@ -481,23 +481,23 @@ Not done yet: `0x040204ec` (one call, in yaffs, not reached) and `0x04020860` (i
 ### The disk (`emulator/disk/`, made by `tools/make_disk.py`)
 
 - The folders of the unit's listing (`unit/listing-after.json`).
-- `content/display/*.svg` and `content/kerntable.json`: the unit's own pictures from `unit/display/`.
+- `content/display/*.svg` and `content/kerntable.json`: the unit's own pictures from `display/`.
 - `user/pk/*.pack`: the pack files that match the unit's log by name, version and length. deck and meter: the unit runs deck 2 and meter 4, whose files were not found; the newest local builds are used (deck 17, meter 7). `disk/manifest.json` says where each file came from.
 - **Invented** (`tools/standin_content.py`, every shape found by logging which JSON members the firmware asks for, `--json-keys`): `content/op1_factory.json` (synth, fx, lfo and drum types), synth and drum slots, presets, `content/op1.json`, `user/op1.json` (sequencer settings, the master's volumes, pans, EQ, effect and tricks), `user/tape_index.json`, `user/tapeNN.json` (8 empty tapes), `firmware.version`, `user/init_complete`. Values are plausible, not the unit's.
 - `seed/user/empty_tape_map.bin`: a tape's block map as the firmware itself wrote it in an earlier run.
 
 ## The boot log against the unit's
 
-The unit's log of the same image: `unit/logs/2026-11-23_22-45-29/log_2026-11-23_22.43.52_0.txt`.
+The unit's log of the same image: `<a boot log of your unit>`.
 
 ```bash
-cd emulator && /opt/homebrew/bin/python3.12 -I tools/logdiff.py out/boot.log ../unit/logs/2026-11-23_22-45-29/log_2026-11-23_22.43.52_0.txt
+cd emulator && python3 -I tools/logdiff.py out/boot.log <a boot log of your unit>
 ```
 
 `emulator/tools/logmatch.py` takes each line of the unit's log up to a given line and looks for it in the emulated log. The kept run (`emulator/results/meter-page/`), up to `smx_usb[668]: usb device driver init done`:
 
 ```bash
-cd emulator && /opt/homebrew/bin/python3.12 -I tools/logmatch.py results/meter-page/boot.log ../unit/logs/2026-11-23_22-45-29/log_2026-11-23_22.43.52_0.txt "smx_usb[668]"
+cd emulator && python3 -I tools/logmatch.py results/meter-page/boot.log <a boot log of your unit> "smx_usb[668]"
 ```
 
 **Of the unit's 149 lines to there: 72 are the same, 67 are the same line (tag and number) with other text, 10 are not in the emulated log** (`emulator/results/meter-page/logmatch-boot.txt`). What differs, and why:
@@ -705,6 +705,10 @@ Timing off costs nothing (the bench, two rounds side by side). Timing on runs 2-
 - Still off: deck's and markers' frame costs, 8 tracks' chunk reads, the start's directory work (above).
 - The ROM functions' costs were measured with the earlier DDR latency (76); they are mostly the ROM's own code from L2 and change little with it.
 
+### A boot ROM call's time can be interrupted (2026-12-02)
+
+The cycle model gives each boot ROM function the emulator answers in C (`src/rom.c`) a cost from `src/timing_rom.h` (a + b x R2). Until 2026-12-02 that cost was added to the clock in one step, so no event or interrupt came in while a long memcpy or memset "ran". The render loop's put-back of the static picture (245,760 bytes, 3.16 ms in the model, every other TE pulse) then held SPORT0's block event off: the firmware logged `sport[403]: Warning: late audio IRQ` 1,000-2,000 times in 10 minutes of the owner's set, with a step in the sound at each, while the unit never logs it. Now a call dearer than `rom_slice_us` (default 2; `--tp rom_slice_us=0` is the old way) returns with its answer and the thread burns the cost at an unused boot ROM address (`0x0400ffa0`), a step to the next event at a time, with events run and latched interrupts let in between, as on the unit, where the ROM's code is ordinary code. `--self-test romslice [US]` checks it (an event due 10 us into a 670 us memset must run on time and its interrupt be entered). Without `--timing` nothing changes, byte for byte. The evidence and the before/after soak: research/emulator-timing-calibration.md, section H.
+
 ### Installed 2026-11-26 night: realistic timing (opt-in) in stable/
 
 The timing agent's patch (`emulator-timing/candidate/PATCH.diff`, kept as `emulator-timing-applied.diff`) applied to `emulator/` (which matched baseline `emulator-base-2026-11-26b`); its profile replaced `pgo/op1emu.profdata` (the one before: `pgo/op1emu.profdata.before-timing`); `make op1emu`; installed as `stable/op1emu` (sha 0cc12b5f…), `stable-previous/` = the fast engine + USB MIDI (bd4afe26…). Checked here: with timing off, the owner's disk, N2, 3 G instructions with sound gave the same boot.log, frames and audio as stable before it, 21.03 s / 21.04 s. `--timing dev` (device latency: eMMC, I2C, the TE pulse at 17,067 µs), `--timing cpu` (the cycle model), `--timing unit` (both): 2-3x slower, for batch runs; it shows speedlock 1's race by itself; 13 of 21 cost targets within ±10% of the unit's (the agent's table: research/reports/2026-11-26-night/emulator-timing.md and the section "Timing").
@@ -760,7 +764,7 @@ How it was found: a hook at DestroyProxy dumped the bounds and the proxies; a sc
 
 - The compiler's loop itself: with any other reading it stores one value over the whole range, which no compiler means. With this one the invariant holds at all 34 DestroyProxy calls of a start with tombola saved, and the tombola runs.
 - The ADSP-BF70x Blackfin+ Programming Reference (rev 1.0), "Issuing Parallel Instructions" (8-351 to 8-358): the half-register loads are among the 16-bit instructions a slot may hold (LdStPmod and DspLdSt forms of "Load High / Low Half Register"); its examples load a register in a slot that the 32-bit instruction reads (`A1+=R0.L*R2.H, A0+=R0.L*R2.L || R2.L=W[I2++] || R0=[I1--]`). It says nothing about two parts writing one register.
-- GDB's simulator (`sim-bfin/`), which writes slot 0's result at once, ends with the same register: `R3.H = R3.L + R6.L (NS) || R3.L = W[I1++]` from R3 = `0xaaaa0009`, R6.L = -1 and a loaded `0x1234` gives `0x00081234` (the old emulator: `0xaaaa1234`). GDB differs from the unit only in what slot 1 stores (the new half: lessons.md), so the same pipelined loop comes out one place off there. The emulator now has both halves of the rule.
+- GDB's simulator (`<sim-bfin>/`), which writes slot 0's result at once, ends with the same register: `R3.H = R3.L + R6.L (NS) || R3.L = W[I1++]` from R3 = `0xaaaa0009`, R6.L = -1 and a loaded `0x1234` gives `0x00081234` (the old emulator: `0xaaaa1234`). GDB differs from the unit only in what slot 1 stores (the new half: lessons.md), so the same pipelined loop comes out one place off there. The emulator now has both halves of the rule.
 - The toolchain's assembler (bfin-elf-as 2.29.51) takes the form. ADI's test of illegal combinations for the older cores (GDB's `se_illegalcombination.S`) refuses only two slots loading the same register.
 - Not proved on a unit. Nothing says a unit asserts: this code is in every Field.
 
@@ -807,13 +811,13 @@ The owner's second M1 Max (macOS 27.2) runs emulator jobs for this Mac: `scripts
   - the screens visited before the music: the line input reaches the master 7.2 dB lower on the start's tape screen than after the synth key.
 - `--watch` writes `t=` as the instruction count, not the time: time a watch by what it watches (BEIGNET's state: four chunk writes a block).
 
-## Parity modes (2026-11-28, emulator-parity) — in op1emu since 2026-11-30, off unless asked for
+## Parity modes (2026-11-28, emulator-parity) — in stable since 2026-11-30, with the fidelity models below
 
-`src/parity.c` and small hooks (with no new option a run is the earlier build's, byte for byte) add optional checks and models for what silicon does and the emulator did not: `--hazards` (ADI's anomalies 19000010/45/47/54/58, the ABI between pack code and the firmware, circular addressing by the book), `--anomaly-sti`, `--sec-nest` (provisional), `--irq-jitter`, `--cache-model`, `--l1-parity`, `--ram-garbage`, `--freeze-stop`, `--fatal-stop`, and the test inputs `--inject-nmi`, `--inject-exc`, `--late-irq`, `--poke-audio`, `--mem-out`. `op1emu --self-test parity` runs 76 planted cases (32 of the parity modes, 44 of the event controller). What they found, and what is still not modelled: `research/reports/2026-11-28/emulator-parity.md`; the firmware facts: os/cpu.md's section of the same date.
+`src/parity.c` and small hooks (first a build beside `emulator/`, `emulator-parity/work/`; with no new option a run is the earlier stable build's, byte for byte) add optional checks and models for what silicon does and the emulator did not: `--hazards` (ADI's anomalies 19000010/45/47/54/58, the ABI between pack code and the firmware, circular addressing by the book), `--anomaly-sti`, `--sec-nest` (provisional), `--irq-jitter`, `--cache-model`, `--l1-parity`, `--ram-garbage`, `--freeze-stop`, `--fatal-stop`, and the test inputs `--inject-nmi`, `--inject-exc`, `--late-irq`, `--poke-audio`, `--mem-out`. `op1emu --self-test parity` runs 32 planted cases. What they found, and what is still not modelled: `research/reports/2026-11-28/emulator-parity.md`; the firmware facts: os/cpu.md's section of the same date.
 
-## The eMMC host, the write buffers and the event controller by the book (2026-11-30, emulator-fidelity and its merge) — all off unless asked for
+## The eMMC host, the write buffers and the event controller by the book (2026-11-30, emulator-fidelity and its merge) — INSTALLED in stable 2026-11-30 (fc6b7683…), all off unless asked for
 
-Three models from the fidelity work of the night of 2026-11-30 (open-field `research/reports/2026-11-30/emulator-fidelity.md`), merged with the parity modes of 2026-11-28 they stand on (`src/parity.c`). The reports and the soak's runs are in the owner's open-field work folder, not in this repository; the numbers that matter are below.
+Three models from the fidelity work of the night of 2026-11-30 (`research/reports/2026-11-30/emulator-fidelity.md`, with `emulator-fidelity/wbuf-notes.md` and `sec-notes.md`), merged into `emulator/` with the parity modes of 2026-11-28 they stand on (`src/parity.c`). The merge's report, with every run: `research/reports/2026-11-30/emulator-msi-merge.md`; its soak: `research/qa/2026-11-30-emulator-msi.md`.
 
 ### What each is
 
@@ -825,9 +829,9 @@ Three models from the fidelity work of the night of 2026-11-30 (open-field `rese
 
 The fidelity tree had replaced the event controller for every run: with no option its registers already read otherwise (the watchdog pack's line of the reset unit's registers; SEQSTAT's start value; the controller's reset bits) and `emu.log` had other lines. For the stable build the earlier controller is kept word for word (`src/devices.c`, `sec_book` 0) and the book's is chosen at the start by its options. With none of the new options:
 
-- **The suite** (nine cases, relative paths): bench, tape, keys, packs, rom, n1, the two self-tests and rom-compare ALL SAME against the stable build `3407d35f…`, every output file (184 to 778 files a case, 11 to 85 s of CPU a run). The six checkpoint streams the same: 17,838 checkpoints, 281 of them with the hash of all memory. `--no-jit` (bench, tape), `--timing unit` (bench, tape, keys, packs: 693 to 745 files, 57 to 134 s of CPU) and `--timing dev` (bench, tape) the same.
+- **The suite** (`emulator-parity/merge/v2/bin/suite.py`, the JIT job's nine cases, relative paths; `emulator-parity/merge/VERIFY-suite.log`): bench, tape, keys, packs, rom, n1, the two self-tests and rom-compare ALL SAME against the stable build `3407d35f…`, every output file (184 to 778 files a case, 11 to 85 s of CPU a run). The six checkpoint streams the same: 17,838 checkpoints, 281 of them with the hash of all memory. `--no-jit` (bench, tape), `--timing unit` (bench, tape, keys, packs: 693 to 745 files, 57 to 134 s of CPU) and `--timing dev` (bench, tape) the same.
 - **A soak pair with the owner's 24 packs of the day** (base 49, cedar 13, watchdog 22; three segments of ten minutes with restarts, 88 G instructions each, a checkpoint every 2^20): under `--timing unit` 1,930 s of the unit's time, 251,772 checkpoints; plain (the JIT on) 1,729 s, 251,772 checkpoints. Every file of every segment the same (the log, the frames and shots, the audio, the disk's files, the eMMC image), and every checkpoint's registers, events and system registers. A strict pair on this Mac with relative paths (two segments, 1,196 s): the memory hashes too.
-- The suite fails a run that did not happen (status 126/127, no CPU time, no stop line), and every run above is RUN-OK by open-field's run check.
+- The suite fails a run that did not happen (status 126/127, no CPU time, no stop line), and every run above is RUN-OK by `scripts/emu_verdict.py`.
 - The speed is the stable build's within the noise of a busy Mac (the suite's CPU seconds: 0.78 to 1.23 times, timing runs 0.98 to 1.03).
 
 One thing shows between any two runs on two copies of a disk, in the stable build too, and is not the merge's: a directory entry's number in the scratch memory of the directory handles (`0x83f00010`, 3 bytes) is a hash of the host's path of the disk (`src/hle_fs.c`, `h_readdir`; `h_stat` hashes the firmware's path). So the memory hash of two runs compares only when both name the disk by the same relative path, as the suite does.
@@ -842,7 +846,7 @@ One thing shows between any two runs on two copies of a disk, in the stable buil
 
 ### The soak (2026-11-30)
 
-The owner's exact pack set (`tools/unit_parity.py` on a fresh copy of the disk: 24 packs, the unit's start log of 11:42), segments of 490 s of the unit's time, each next one booting the disk the one before left (the end may fall mid-action: a take, a reel load), the integration soak's seeded input (fuzz profiles, reel switches, takes, drumchop's lift and drop, guitar on the line input, sounds saved).
+`research/qa/2026-11-30-emulator-msi.md` has every number. The owner's exact pack set (`tools/unit_parity.py` on a fresh copy of the disk: 24 packs, the unit's start log of 11:42), segments of 490 s of the unit's time, each next one booting the disk the one before left (the end may fall mid-action: a take, a reel load), the integration soak's seeded input (fuzz profiles, reel switches, takes, drumchop's lift and drop, guitar on the line input, sounds saved).
 
 | Options | Unit time | Result |
 | --- | --- | --- |
@@ -858,7 +862,7 @@ Clean: no fault, assert or exception, 24 packs run and none left out in every st
 
 **The sound** (`tools/audio_ab`, the generated line input through an amp sound and the master, 37 to 41 s): `--msi raw`, `--sec-nest`, `--sec-book` and `--wbuf` against a run without them: IDENTICAL, every sample. On the card, `--sec-nest` and `--sec-nest --wbuf` against the card alone: IDENTICAL. **The card against the host folder: DIFFERENT by rounding** (the first frame of the signal on; at most 1,966 of 2^31, -120.8 dBFS; the null residual -107.5 dB; every figure the same to 0.00 dB). Not explained: a later start alone (`--timing dev`) leaves the sound identical. With TE's yaffs running, the firmware's heap is laid out otherwise; what in the amp's path reads that is not found.
 
-**Found and fixed by the soak:** the sync left every file with a dot first off the card, the base's `user/pf/.sounds`, `.options`, `.engines` and `.seq` among them, so a start on the card had no ride and no option (and the fidelity night's "cedar 10 set on the card" never rendered cedar: the correction is at the top of that report). A test that starts on the card and looks for the options and a ride fails on the build before and passes after.
+**Found and fixed by the soak:** the sync left every file with a dot first off the card, the base's `user/pf/.sounds`, `.options`, `.engines` and `.seq` among them, so a start on the card had no ride and no option (and the fidelity night's "cedar 10 set on the card" never rendered cedar: the correction is at the top of that report). Test: `emulator-parity/merge/soak/bin/dotfiles_test.sh` fails on the build before (0 bytes of options, no ride) and passes after.
 
 ### Limits
 
@@ -866,6 +870,16 @@ Clean: no fault, assert or exception, 24 packs run and none left out in every st
 - Files the firmware writes on the card are not copied back to the host folder.
 - A freshly written card is cleaned for the first 150 s or so (source 72 at 300 to 440 a second); the unit's 95 to 165 a second are reached after that.
 - `--freeze-stop` needs 15 s or more with `--timing unit` (some sets draw 30 frames a second there, and the 256-frame report lines are 8.5 s apart).
+
+## The Windows build carried back (2026-11-30, op1emu PR #1 by Faust) — INSTALLED in stable 2026-11-30 (5a56026d…; since the evening `emulator/stable-previous/`, the stable build being bbbab8ec… with the gaps options on top)
+
+Faust's PR #1 on the public repo (merged as `eea9608`) adds a native Windows build. Its parts: `win/` (`build.ps1`, `live.ps1`, `win_compat.c/.h` and two small headers), `src/sock.h` (one set of socket calls for both hosts; an address is a Unix socket's path or `tcp:PORT` on 127.0.0.1), `core/bfin-jit-none.c` (no JIT off ARM64), and a live view with no `fork` on Windows (`--live-spare`, one emulator a session, a spare kept booted). On a Mac nothing a run computes changes. The review is research/reports/2026-11-30/op1emu-pr1-review.md.
+
+- **Carried into `emulator/`** as a patch on top of the eMMC merge (not a copy). `emu.c`, `hle_dev.c`, `usbmidi.c`, `bfin-fast.c` and the two USB MIDI tools are now the same as public `c367e00`. `live_server.py` keeps our docstring. The old files are in `archive/emulator-before-pr1-2026-11-30/`.
+- **Follow-ups** (public PR #3, open): `src/sock.h` is in the Makefile's `HDR`. `flush_out` no longer calls `emu_stop` once `live_end` has set "stopped", so a session's real stop reason survives a dead connection. Two unused helpers are `static inline`. Two notes: the `--bin` name, and a path being safer than TCP. All of these are in `emulator/` too.
+- **Checked here:** the pairs before and after the PR (`modes.txt`, `play.txt`), stable `fc6b7683` against the candidate (`play.txt`), and the candidate against the follow-ups (`modes.txt`). Each pair has the same `boot.log`, frames, shots and `--audio-raw`, and every run is RUN-OK. The self-tests mult, slots, cplb and fast 1 give the same output on every build. `live_test.mjs` passed 24 of 24 and `page_test.mjs` 7 of 7. Runs are in `emulator-parity/pr1/`.
+- **The live view's emulator name:** it is now `out/live/<--bin's file name>`, so `op1emu` for `stable/op1emu`.
+- **Not done:** nothing ran on Windows or on a unit. `op1f-packs/tests/zcap_emulator/emulator-edits.diff` already fails 3 hunks before the PR (it is stale from 2026-11-24), and fails the same 3 after.
 
 ## Since the references (2026-11-28 to 11-30)
 
@@ -890,12 +904,16 @@ The owner fetched ADI's documents by hand (their site refuses automated reads). 
 ### Changed in the emulator
 
 - **Keys and knobs** (2026-11-30): one input step is one detent of two counts, as TE's encoder reader (`0x8fc8b5c0`) hands them; **TE's lists move one row per four detents** (their own divisor, not an emulator fault); **shift + knob reaches a screen as knob + 4** (in TE's sound list shift + blue walks the sounds column). The live page's latched keys now let go after one action and show as latched (a stuck shift made blue seem to drive the wrong list).
-- **The pack set:** a tool in the maintainer's workspace (not shipped yet) gives the emulator exactly the packs a unit's newest start log names, matched by the loader's checksum in each pack's header (byte 36).
-- **In op1emu since 2026-11-30, off unless asked for:** `--msi` (TE's own eMMC driver and yaffs on an emulated card at register level), `--wbuf` (a store/fill buffer model with guessed depths), the event controller by the book (`--sec-book`, and `--sec-nest` for nesting), the parity modes. The section above has the soak and what is still a guess.
+- **The pack set:** `tools/unit_parity.py` (this workspace) gives the emulator exactly the packs a unit's newest start log names, matched by the loader's checksum in each pack's header (byte 36).
+- **In the stable build since 2026-11-30, off unless asked for:** `--msi` (TE's own eMMC driver and yaffs on an emulated card at register level), `--wbuf` (a store/fill buffer model with guessed depths), the event controller by the book (`--sec-book`, and `--sec-nest` for nesting), the parity modes. The section above has the soak and what is still a guess.
+- **A directory entry's number depends on the host's path of the disk** (`src/hle_fs.c`: `h_readdir` hashes the host path, `h_stat` the firmware's path, so the two numbers of one file differ, and two runs on two folders differ in 3 bytes of the directory handles' scratch memory at `0x83f00010`). Nothing reads it to any effect: logs, frames, sound and files are the same. Left as it is, so the default path stays the earlier build's.
 
-## The second fit and the controller's bytes (2026-11-30) — both off unless asked for
 
-Two of the gaps `docs/GAPS.md` names first for pack authors, closed behind options. With neither option a run is the build before, byte for byte (the suite's nine cases and 17,838 checkpoints, `--no-jit`, `--timing unit`, `--timing dev`, and soak pairs with 24 packs). Soaked with both on for 32.7 minutes of the unit's time in four segments, 16.3 more on the emulated card with nesting, all clean; the sound with either option is the sound without, sample for sample. The reports and runs are in the owner's open-field work folder.
+## The second fit and the controller's bytes (2026-11-30, emulator-gaps) — INSTALLED in stable 2026-11-30 evening (bbbab8ec…), both off unless asked for
+
+**Installed by the merge job** on top of the Windows carry-back (`5a56026d…`, now `emulator/stable-previous/`): `emulator-parity/gaps.patch` applied to `emulator/` as it stood, the `fv_depth` text corrected. With neither option the build is the stable build's, byte for byte: the suite's nine cases and 17,838 checkpoints, `--no-jit`, `--timing unit`, `--timing dev` ALL SAME, and soak pairs with the day's 24 packs (plain 3 segments, `--timing unit` 2). Soaked with both on: `--timing unit --tp fit=2 --kb-uart` 32.7 min in 4 segments, the same on the card with nesting 16.3 min, `--kb-uart` plain 16.3 min, all clean; the sound with either option is the sound without, sample for sample. `research/reports/2026-11-30/emulator-msi-merge.md`, "The follow-on". What follows is the gaps job's own text, written when the work was in its own tree.
+
+Two of the gaps the shared repository's `docs/GAPS.md` names first for pack authors, closed behind options in `emulator-parity/gaps/` (a copy of the fidelity tree with this work; the patch against it: `emulator-parity/gaps.patch`). With neither option the build's outputs are the copy's before, byte for byte (`emulator-parity/bin/gaps_verify.sh`). The report with every table: `research/reports/2026-11-30/emulator-gaps-closed.md`. The firmware facts: os/keys-input.md ("The controller's link, read whole"), os/cpu.md ("What the unit's performance monitor counted on the idle tape screen").
 
 ### The second fit of the cycle model (`--timing unit --tp fit=2`)
 
@@ -912,9 +930,9 @@ Why: the first fit charged 70 stall cycles a data miss on the idle tape screen w
 
 The figures, the unit against the first and the second fit, in the matched state (the unit's packs, tape 8, mother on the master; `gap-f1`, `gap-f4`) and in the first calibration's (`gap-g1`, `gap-g5`): the report's two tables. In short: matched state, the tape screen standing still: deck's frame 1.50 → 0.95 of the unit, TE's draw 0.66 → 0.99, all packs' frame calls 1.42 → 0.96, the whole frame's work 1.12 → 0.97, the audio thread's share 1.12 → 1.02, the data side's stall cycles 64,200 → 40,900 a ms (the unit: 41,900); 13 of 16 targets within 15% (7 before). The first calibration's 21 targets: 15 within 10% (13 before), 18 within 20% (20 before); deck there 1.59 → 1.06; train's stage and frame call moved out (0.79, 0.73).
 
-**A cost depends on the state.** markers' "0.15 times" and part of deck's "1.4 to 1.6 times" in the table of 2026-11-26 above were another tape and other sounds, not the model: calibrate on a disk put into the unit's own state (its tape, master effect, engines and pack files).
+**A cost depends on the state.** markers' "0.15 times" and part of deck's "1.4 to 1.6 times" in the table of 2026-11-26 above were another tape and other sounds, not the model: calibrate with `emulator-parity/bin/prep_unit.py` (the unit's tape, master and engines) and `tools/unit_parity.py` (its pack files).
 
-Diagnostics, with either fit: `--tp win=S` prints the model's counters a millisecond every S seconds (instructions, fetch and data misses, the stalls by kind, waits for a fill buffer, syncs, interrupts), in the form of the unit's performance monitor lines; `--tp prof=S` lists cycles, stalls and misses by 4 KiB page of code from second S on.
+Diagnostics, with either fit: `--tp win=S` prints the model's counters a millisecond every S seconds (instructions, fetch and data misses, the stalls by kind, waits for a fill buffer, syncs, interrupts), in the form of the unit's performance monitor lines (`emulator-parity/bin/win_median.py` gives a run's medians); `--tp prof=S` lists cycles, stalls and misses by 4 KiB page of code from second S on. `emulator-parity/bin/calib_gaps.py` makes the idle-screen table of a unit log against runs.
 
 Open: the unit counts twice the model's instruction cache misses (event 130) and 1.6 times its address register stalls (event 16); event 13 ("committed instructions") reads an eighth of what the emulator executes in the same state, so it is not a count of every instruction. The targets that read low in both fits (train's frame call, the pictures put together at the start, `[init op1 (10)]`) are code that runs cold: if the unit does miss its instruction cache twice as often, that is where the cycles are.
 
@@ -924,6 +942,19 @@ On the unit a key does not come from "the controller's thread": the controller's
 
 With `--kb-uart` (`src/hle_input.c`) a scripted or live key or turn becomes the controller's frame (COBS between 0 bytes: the address, a byte, the kind, the length, the bytes, a CRC-8 from the firmware's own table), its bytes arrive 10 us apart from the script's time on, the receive DMA channel's STAT says it runs and XCNT_CUR follows the bytes. Nothing of the firmware is called: its own poll finds the bytes. A script's keys 61..64 go as the controller's 54..57; scripted shots are taken at their own time. `--kb-uart-delay US` adds the controller's scan time (not known; 0). `--key-log` writes every record the firmware posts and every count it adds, with the task.
 
-Measured with one script of 16 events: from the script's time to the firmware's post **1.07 to 50.4 ms (median 10.3) through the main loop's turn, 0.22 to 1.65 ms (median 0.81) with `--kb-uart`**; under `--timing unit` the old path left three events undelivered 1.4 s after their time (the main loop was loading the synth's screen: a note held that no unit would hold), `--kb-uart` delivered all within 1.47 ms. The records are posted by SportThread and the counts by SeqThread, as on the unit. A knob's press now makes its click.
+Measured with one script of 16 events (`emulator-parity/inputs/gaps-keys.txt`): from the script's time to the firmware's post **1.07 to 50.4 ms (median 10.3) through the main loop's turn, 0.22 to 1.65 ms (median 0.81) with `--kb-uart`**; under `--timing unit` the old path left three events undelivered 1.4 s after their time (the main loop was loading the synth's screen: a note held that no unit would hold), `--kb-uart` delivered all within 1.47 ms. The records are posted by SportThread and the counts by SeqThread, as on the unit. A knob's press now makes its click (`unit/compare/emulator-kb-uart/sheet-kb-uart.png`).
 
 Not modelled: the two bytes in front of a message's kind as a real controller sends them (no capture exists; the firmware reads only the first's low four bits), the controller's scan time, the key map's longer form with a velocity, the controller's requests on the line (still answered at the request function), the jack's events (still at the main loop's turn).
+
+## -fwrapv, Linux support and four small fixes (2026-11-30, emulator-linux; from hooligan333's op1emu PR #2)
+
+- **-fwrapv on every build.** GDB's decoder tests some sums' signs after adds that can overflow (decode_dsp32alu_0). Without the flag the compiler may fold the tests. New `--self-test rnd` (src/selftest.c): the five rounding forms (RND12 +/-, RND20 +/-, RND) at their overflow edges, alone and as slot 0 of a multi-issue instruction, through plain, cached, block engine and JIT, against a model in unsigned arithmetic (GDB's code, not the hardware). Results without the flag: **Apple clang 17 -O3 (our stable build until now) and clang 18 (Linux): `Rn.L = Ra (RND)` wrong in every engine for Ra 0x7fff8000..0x7fffffff: 0x8000 with V clear instead of 0x7fff with V and VS set** (`--exec-test c40c c00a deadbeef 7fffffff`: stable printed dead8000). gcc 13.3 ARM64: RND12 subtract wrong for Rb 0x80000000, Ra 0x7ffff801..0x7fffffff (hooligan333's gcc 12 finding). With the flag: 0 wrong of 584,000 everywhere. The firmware runs of the A/B below did not meet the RND case (byte for byte the same), but a pack's DSP at full scale could.
+- **Linux**: Makefile by `uname -s` (-march=native, -fno-strict-aliasing, -ffp-contract=off, -lm; gcc: -DTH_NO_MUSTTAIL -flto=auto; CC from the environment, clang by default; PGO on macOS only); src/live.c clonefile on macOS only, else `cp -a --reflink=auto --sparse=always`; src/hle_dev.c restart on Linux by argv kept in main + execv("/proc/self/exe"); tools/live_server.py GNU cp off macOS. Tried in Ubuntu 24.04 containers (podman, this Mac): gcc 13.3 and clang 18.1, ARM64 native and x86-64 under Rosetta. A 3 G-instruction boot (play.txt, emulator/disk) on all four builds: every output byte for byte the Mac's (bar emu.log's image path line), audio included. live_test.mjs (5 restarts) passes on ARM64 and x86-64; the door's restart through /proc/self/exe works; make_disk.py --dump works. Runs: emulator-parity/runs/linux-*.
+- **Fixes**: run.sh works under dash and makes out/; rom.c's signed divides answer divisor -1 with 0 - n and remainder 0 (ARM64's answer; x86-64 trapped); the live view's booted emulator ends when getppid() is no longer the pid it saw at the start (under a subreaper the old `== 1` test left it running: shown in a container).
+- **A/B** (emulator-parity/fwrapv/, runs in emulator-parity/runs/fwrapv-{before,after}): the build before (current source, no flag) against the build after: play, modes, self-tests mult, slots, cplb, fast, parity, msi, wbuf, rom-compare, jit part 2. See the report for the verdict.
+- **Also folded in (the coordinator, from the watchdog-24 job's emulator-parity/w24.patch):** the restart puts `--restarted K` right after argv[0] (it went before the last argument, taken for the image; with the disk's folder last the second start read it as the image: "read: Is a directory"), and `--tp bp_follow=1` (off by default: the predictor only while SYSCFG.BPEN). Not taken: w24's L1-scratch keep and `w24_nmi`. New `emulator/tools/restart_test.sh BIN LDR DISK OUT`: two restarts through the door with the image not last; the build before FAILS, the new one PASSES, on the Mac (runs/restart2-*) and on Linux ARM64.
+- **Verdict of the A/B** (before = current source without the flag; after2 = everything above, the build installed): play, modes, mult, slots, cplb, parity, msi, wbuf, fast (3,552,000 runs), rom-compare, and the JIT's part 2 (20,000 programs) the same byte for byte; play with `--timing unit` the same but for emu.log's one added line that lists the new parameter `bp_follow = 0`. `--self-test rnd`: after2 0 wrong; the source built without the flag 800 wrong (RND). **INSTALLED 2026-11-30 late: stable/op1emu = e0450bb2…, stable-previous = 95a3c5fc… (the gaps build), the one before archived in archive/emulator-stable-previous-bf708f77-2026-11-30/.**
+
+## `--frame-every MS` (2026-11-30, for scripts/emu_wall.py) — INSTALLED in stable 2026-11-30 23:24 (5bd4efd2…), off unless asked for
+
+op1emu writes the screen to `out/frame-now.raw` at most every MS of wall time while it changes (`OP1EMU_FRAME_EVERY=MS` from the environment; `scripts/emu_slot.sh` sets 1000 unless it is set) and removes it at the end, so results and finished `out/` folders are byte for byte the same. The checks, the install and the wall itself: research/emulator-cpu.md, "A wall of the running emulators". stable-previous = 197e6166….

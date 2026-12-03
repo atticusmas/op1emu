@@ -18,6 +18,7 @@
  */
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include "emu.h"
 typedef int64_t s64;
 void emu_advance (u64 n);
@@ -51,6 +52,7 @@ static struct tm_param tp[] = {
   { "i2c_call_us", 60, "an I2C transfer's queue to the worker and back" },
   { "te_period_us", 17067, "the display's TE pulse: the median of the base's 'a frame every' means over 171 periods of 128 frames with none missed on the unit (p10 17,056, p90 17,088): 58.6 a second" },
   { "busy_max_us", 250, "waits up to this long spin in the firmware's busy-wait instead of sleeping" },
+  { "rom_slice_us", 2, "a boot ROM call (src/rom.c) dearer than this is charged in steps an interrupt can enter between, as on the unit; 0: in one step, as before 2026-12-02 (late audio interrupts under --timing unit)" },
   { 0, 0, 0 }
 };
 double tm_p (const char *name)
@@ -184,6 +186,63 @@ void tm_block (u64 cycles, const char *what)
   emu_advance (cycles);
 }
 
+/* ------------------------------------------------------------------ a boot ROM call's time, interruptible
+ * src/rom.c answers the boot ROM's functions (memcpy, memset, the float library ...) in one step, and the cycle model
+ * gives each its cost (timing_rom.h: a + b x R2). Charged in one step, a long one (a memcpy of a megabyte: about 3 ms)
+ * held every event and interrupt off for its whole time: SPORT0's block event then came late, two blocks came at
+ * the same moment and the firmware logged `sport[403]: Warning: late audio IRQ` (1,000-2,000 times in 10 minutes of
+ * the owner's set, a step in the sound at each). On the unit the ROM's code is plain code: an interrupt enters it
+ * between any two instructions (the Blackfin+ Programming Reference, "Events and Interrupts"). So a call dearer than
+ * rom_slice_us returns at once with its answer, and the thread then burns the cost at TM_BURN_PC, an address of
+ * the boot ROM nothing uses: each visit advances the clock to the next event at most, runs the events and lets a
+ * latched interrupt in. The count left and the return address live on the thread's own stack, so an interrupt or a
+ * task switch in between is fine. Interrupts masked: nothing enters, as on the unit. */
+#define TM_BURN_PC      0x0400ffa0u
+#define TM_BURN_MAGIC   0x544d4255u    /* 'TMBU' */
+static u64 tm_burns, tm_burn_cycles, tm_burn_entered;
+void events_run (void);
+extern u64 event_next;
+extern volatile int cec_pending;
+void tm_rom_charge (u64 cycles, int returned, const char *what)
+{
+  if (tm_log && cycles >= 40000) LOG ("timing: %.6f the ROM's %s from %08x: %.1f us%s\n", (double) emu_time / CCLK_HZ, what, PCREG, cycles / 400.0,
+                                      tm_p ("rom_slice_us") > 0 && returned ? ", burnt interruptibly" : " in one step");
+  if (!returned || cycles <= us_cycles (tm_p ("rom_slice_us")) || tm_p ("rom_slice_us") <= 0) { emu_time += cycles; return; }
+  u32 sp = SPREG - TM_FRAME;
+  mem_write32 (sp + 12, TM_BURN_MAGIC);
+  mem_write32 (sp + 16, (u32) cycles);
+  mem_write32 (sp + 20, (u32) (cycles >> 32));
+  mem_write32 (sp + 24, PCREG);
+  mem_write32 (sp + 28, SPREG);
+  SPREG = sp;
+  PCREG = TM_BURN_PC;
+  tm_burns++; tm_burn_cycles += cycles;
+}
+static int h_tm_burn (u32 pc, void *a)
+{
+  u32 sp = SPREG;
+  if (mem_read32 (sp + 12) != TM_BURN_MAGIC || mem_read32 (sp + 28) != sp + TM_FRAME) {
+    emu_stop ("timing: a ROM call's time to burn at %08x with no frame of ours on the stack (SP %08x)", pc, sp);
+    return 1;
+  }
+  u64 left = mem_read32 (sp + 16) | (u64) mem_read32 (sp + 20) << 32, step = left;
+  if (event_next <= emu_time) step = 0;
+  else if (event_next - emu_time < step) step = event_next - emu_time;
+  if (step) emu_advance (step);
+  left -= step;
+  if (!left) {
+    PCREG = mem_read32 (sp + 24);
+    mem_write32 (sp + 12, 0);
+    SPREG = sp + TM_FRAME;
+    return 1;
+  }
+  mem_write32 (sp + 16, (u32) left);
+  mem_write32 (sp + 20, (u32) (left >> 32));
+  if (emu_time >= event_next) events_run ();
+  if (cec_pending) { u32 before = PCREG; cec_check (); if (PCREG != before) tm_burn_entered++; }
+  return 1;
+}
+
 /* ------------------------------------------------------------------ the eMMC: one request at a time */
 
 static u64 emmc_free;             /* when the eMMC finishes what it was given */
@@ -273,6 +332,7 @@ void tm_init (void)
 {
   if (!tm_dev && !tm_cpu) return;
   hook_add (TM_RETURN_PC, h_tm_return, 0, "timing: a wait's return");
+  if (tm_cpu) hook_add (TM_BURN_PC, h_tm_burn, 0, "timing: a ROM call's time");
   LOG ("timing: on (devices %s, cycles %s)\n", tm_dev ? "yes" : "no", tm_cpu ? "yes" : "no");
   for (int i = 0; tp[i].name; i++) LOG ("timing: %s = %g (%s)\n", tp[i].name, tp[i].v, tp[i].what);
   if (tm_cpu) tm_cpu_init ();
@@ -291,6 +351,61 @@ void tm_report (void)
   for (int k = 0; k < 15; k++)
     if (yf_count[k]) LOG ("timing: yaffs %-16s %8llu calls, %10.3f ms\n", yn[k], (unsigned long long) yf_count[k],
                           (double) yf_cycles[k] / (CCLK_HZ / 1000));
+  if (tm_burns) LOG ("timing: %llu boot ROM calls over rom_slice_us burnt %.3f ms interruptibly; interrupts entered %llu times meanwhile\n",
+                     (unsigned long long) tm_burns, (double) tm_burn_cycles / (CCLK_HZ / 1000), (unsigned long long) tm_burn_entered);
   if (tm_cpu) tm_cpu_report ();
   { void wb_report (void); wb_report (); }   /* wbuf (src/wbuf.c) */
+}
+
+/* ------------------------------------------------------------------ --self-test romslice [US]
+ * A long boot ROM call under the cycle model must let an event and an interrupt in on time, as the unit's ROM code
+ * does. The test calls the ROM's memset (64 KiB: about 670 us by timing_rom.h) with an event due 10 us into it that
+ * latches IVG13, and checks: the event runs within one microsecond of its time, IVG13's handler is entered within
+ * 2 us, the call's memory and its whole cost are there when it returns. US sets rom_slice_us (0: the old way, one
+ * step, which fails it). */
+int emu_run_until (u32 pc);
+void mem_init (void); void devices_init (void); void rom_init (void); u64 tm_rom_cost (u32 pc);
+extern FILE *emu_log;
+static u64 st_ev_due, st_ev_at, st_irq_at;
+static void st_event (void *a) { st_ev_at = emu_time; cec_latch (cpu, 13); }
+static int st_irq_hook (u32 pc, void *a) { if (!st_irq_at) st_irq_at = emu_time; return 0; }
+int tm_selftest (int argc, char **argv)
+{
+  emu_log = fopen ("/dev/null", "w");
+  mem_init ();
+  devices_init ();
+  rom_init ();
+  tm_cpu = 1;
+  tm_init ();
+  if (argc >= 4) { char nv[64]; snprintf (nv, sizeof nv, "rom_slice_us=%s", argv[3]); tm_param_set (nv); }
+  const u32 E = 0x85000000, H = 0x85000100, DST = 0x85100000, N = 65536;
+  mem_write16 (E, 0x0000); mem_write16 (E + 2, 0x0000);        /* NOPs: the caller, after the call */
+  mem_write16 (H, 0x0011);                                     /* IVG13's handler: RTI */
+  hook_add (H, st_irq_hook, 0, "self-test: IVG13 entered");
+  memset (&cpu->state, 0, sizeof cpu->state);
+  cec.ipend = 1u << 15; cec.imask = 0xffff; cec.ilat = 0; cec.evt[13] = H;
+  SPREG = 0x80100000; RETSREG = E; PCREG = 0x04022ea8;         /* memset (DST, 0x5a, N), called from E */
+  DREG (0) = DST; DREG (1) = 0x5a; DREG (2) = N;
+  u64 t0 = emu_time, cost = tm_rom_cost (0x04022ea8);
+  st_ev_due = t0 + 4000;
+  event_at (st_ev_due, st_event, 0);
+  int done = emu_run_until (E);
+  u64 t1 = emu_time;
+  int fill = 1;
+  for (u32 i = 0; i < N; i += 4) if (mem_read32 (DST + i) != 0x5a5a5a5au) { fill = 0; break; }
+  int n = 0, fail = 0;
+#define T(what, ok) do { n++; if (!(ok)) fail++; printf ("  %s: %s\n", (ok) ? "ok  " : "FAIL", what); } while (0)
+  printf ("--self-test romslice (rom_slice_us = %g): memset of %u bytes, its cost %.1f us; an event due 10 us in\n",
+          tm_p ("rom_slice_us"), N, cost / 400.0);
+  printf ("  the event ran %.2f us late; IVG13 entered %.2f us after the event's time; the call returned after %.1f us\n",
+          st_ev_at ? (st_ev_at - st_ev_due) / 400.0 : -1.0, st_irq_at ? (st_irq_at - st_ev_due) / 400.0 : -1.0, (t1 - t0) / 400.0);
+  T ("the call returns to its caller", done && PCREG == E);
+  T ("the memory is set", fill);
+  T ("the event runs within 1 us of its time, inside the call", st_ev_at && st_ev_at - st_ev_due <= 400);
+  T ("the latched interrupt is entered within 2 us", st_irq_at && st_irq_at - st_ev_due <= 800);
+  T ("the call's whole cost has gone by when it returns", t1 - t0 >= cost);
+  T ("the stack is as before the call", SPREG == 0x80100000);
+#undef T
+  printf ("%d checks, %d failed\n", n, fail);
+  return fail != 0;
 }

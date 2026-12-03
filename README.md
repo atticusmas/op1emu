@@ -172,7 +172,7 @@ On Windows, run the binary directly with your own `--disk` and `--out` folders (
 | `out/frame.raw`, `out/frames/` | the screen at the end; every 100 ms of the unit's time when it changed |
 | `out/shots/` | the input script's `shot` lines |
 
-Self-tests, which need no firmware: `./op1emu --self-test mult`, `slots`, `cplb`, `fast`, `rnd` (and `jit` on a Mac).
+Self-tests, which need no firmware: `./op1emu --self-test mult`, `slots`, `cplb`, `fast`, `rnd`, `romslice` (and `jit` on a Mac).
 
 ### Reference: input scripts, options, self-tests
 
@@ -245,6 +245,7 @@ Without it the emulator answers the disk at once and counts GDB's cycles (about 
 - **The core counts Blackfin+ cycles.** The dynamic branch predictor, the pointer registers' load and move latencies, push and pop a cycle a register, the L1 caches (16 KiB 4-way instructions, 16 KiB 2-way data, 32-byte lines, write-back) in front of L2, the boot ROM and DDR, system register reads. CYCLES, the core timer and every time the firmware measures follow. rom.c's functions cost what the ROM's own code costs under the model (`src/timing_rom.h`, measured with `--rom`).
 - `--timing dev` or `--timing cpu` turns on one half; `--tp NAME=VALUE` sets a parameter (emu.log lists them all with their meaning); `--timing-log` logs every device wait.
 - **`--tp fit=2` is the second fit of the cycle model** (2026-11-30), made from a unit's own performance monitor: a store that misses is merged with its line's fill, victims go out behind it, the caches replace round-robin, a CSYNC or SSYNC costs 45 cycles, the frame clear takes its 0.65 ms. Use it for a pack's frame cost: on a unit's own tape and packs deck's frame reads 0.95 of the unit (1.50 with the first fit). `--timing unit` alone stays the first fit, unchanged. `--tp win=S` and `--tp prof=S` print the model's counters. `research/emulator.md`, "The second fit and the controller's bytes".
+- **A boot ROM call's time can be interrupted** (2026-12-02): under `--timing unit` or `--timing cpu`, a ROM call (memcpy, memset ...) dearer than `--tp rom_slice_us` (default 2) burns its modelled cost in steps that events and interrupts enter between, as the chip's ROM code is interrupted anywhere. Before, its whole cost was charged in one step: a 3 ms copy held SPORT0's interrupt off and the firmware logged `late audio IRQ` (with a step in the sound) 1,000-2,000 times in 10 minutes of a heavy pack set. `--tp rom_slice_us=0` is the old way; `./op1emu --self-test romslice` checks it. Without `--timing`, nothing changes. `research/emulator.md`, "A boot ROM call's time can be interrupted".
 - **`--tp bp_follow=1`** (off unless asked for): the model's branch predictor works only while SYSCFG's bit 8 (BPEN) is set, as on the core; nothing is looked up or learned while it is clear. Off, the predictor is always on, as before.
 
 It changes how threads interleave, so outputs differ from a run without it: that is the point (speedlock 1's race shows only with it). It runs two to three times slower than without it (meant for batch runs; the live view drops frames).

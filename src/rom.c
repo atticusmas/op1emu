@@ -575,16 +575,18 @@ static int rom_hook (u32 pc, void *arg)
 {
   struct romfn *r = arg;
   r->calls++;
-  { extern int tm_cpu, emu_rom_real; u64 tm_rom_cost (u32 pc); extern u64 emu_time;
-    if (tm_cpu && !emu_rom_real) emu_time += tm_rom_cost (pc); }   /* emulator-timing: the ROM's own cycles */
-  if (pc == emu_rom_trace) {
-    u32 a0 = DREG (0), a1 = DREG (1), a2 = DREG (2), from = RETSREG;
-    int done = r->fn (pc);
+  /* emulator-timing: the ROM's own cycles. A call that costs more than a few microseconds (a long memcpy or memset)
+     is not charged in one step: the time is burnt after the call returns, in steps an interrupt can enter between,
+     as the unit's ROM code can be interrupted anywhere (src/timing.c, tm_rom_charge) */
+  extern int tm_cpu, emu_rom_real; u64 tm_rom_cost (u32 pc);
+  u64 cost = tm_cpu && !emu_rom_real ? tm_rom_cost (pc) : 0;
+  u32 a0 = DREG (0), a1 = DREG (1), a2 = DREG (2), from = RETSREG;
+  int done = r->fn (pc);
+  if (pc == emu_rom_trace)
     LOG ("rom %s from %08x: R0 %08x R1 %08x R2 %08x -> R0 %08x R1 %08x CC %d\n", r->name, from, a0, a1, a2, DREG (0),
          DREG (1), CCREG);
-    return done;
-  }
-  return r->fn (pc);
+  if (cost) { void tm_rom_charge (u64 cycles, int returned, const char *what); tm_rom_charge (cost, done && PCREG == from, r->name); }
+  return done;
 }
 
 /* The ROM's data the firmware reads: the C library's (Dinkumware's, as ADI's run-time library is) character

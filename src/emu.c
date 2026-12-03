@@ -1548,6 +1548,7 @@ int main (int argc, char **argv)
   { extern int emu_argc; extern char **emu_argv; emu_argc = argc; emu_argv = argv; }   /* the restart's (src/hle_dev.c) */
 #endif
   if (argc >= 3 && !strcmp (argv[1], "--self-test") && !strcmp (argv[2], "msi")) { extern int msi_selftest (void); return msi_selftest (); }   /* emulator-fidelity */
+  if (argc >= 3 && !strcmp (argv[1], "--self-test") && !strcmp (argv[2], "romslice")) { extern int tm_selftest (int, char **); return tm_selftest (argc, argv); }   /* 2026-12-02: late audio interrupts */
   if (argc >= 3 && !strcmp (argv[1], "--self-test") && !strcmp (argv[2], "wbuf")) { extern int wb_selftest (void); return wb_selftest (); }   /* wbuf */
   { extern int selftest_main (int, char **);
     if (argc >= 3 && !strcmp (argv[1], "--self-test") && !strcmp (argv[2], "parity")) { extern int pa_selftest (void); return pa_selftest (); }

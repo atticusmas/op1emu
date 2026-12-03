@@ -395,10 +395,10 @@ def defs():
   @KNOBS@
 </defs>'''.replace('@KNOBS@', knob_gradients())
 
-KNOBS = [  # firmware name, cap colour (from TE's photo of the Field)
+KNOBS = [  # the Field's encoder, cap colour (from TE's photo of the Field)
     ('blue', '#1f2540'),
-    ('green', '#a27b52'),     # the Field's second encoder is tan; the firmware calls it green
-    ('white', '#8a898b'),     # the Field's third encoder is grey; the firmware calls it white
+    ('ochre', '#a27b52'),     # the second encoder (the original OP-1's green; the Field has no green knob)
+    ('grey', '#8a898b'),      # the third encoder (the original OP-1's white; the Field has no white knob)
     ('orange', '#e2522a'),
 ]
 

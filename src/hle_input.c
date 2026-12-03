@@ -23,7 +23,7 @@
  *   8000 down 38          a key goes down (key numbers: module/build_r6e_card.h, Op1fInput: 0 help, 1 metronome,
  *   8100 up 38            2..5 synth drum tape mixer, 6..9 the keys under the screen, 38 shift, 54..57 the knobs'
  *   9000 press 1          clicks, 61..64 the knobs pressed); press = down, then up 80 ms later
- *   9500 turn 0 3         knob 0 (blue) .. 3 (red), steps (negative the other way)
+ *   9500 turn 0 3         knob 0 (blue), 1 (ochre), 2 (grey), 3 (orange), steps (negative the other way)
  *   9900 shot name        the frame buffer to out/shots/name.raw
  *   9950 jack in          a cable into the line input jack (jack out: taken out); see below
  *   when "TEXT" +MS press 6   an event set off by the firmware's log: MS after the first log line holding TEXT (any

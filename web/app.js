@@ -367,8 +367,8 @@
       ]],
       ['Encoders: press · turn up · turn down', [
         row('blue', [], kb('8', 'I', 'K')),
-        row('green', [], kb('9', 'O', 'L')),
-        row('white', [], kb('0', 'P', ';')),
+        row('ochre', [], kb('9', 'O', 'L')),
+        row('grey', [], kb('0', 'P', ';')),
         row('orange', [], kb('-', '[', "'")),
       ]],
       ['Sound keys and editing', [

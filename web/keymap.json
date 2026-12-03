@@ -327,14 +327,14 @@
    "click": 54
   },
   {
-   "name": "green",
-   "colour": "green",
+   "name": "ochre",
+   "colour": "ochre",
    "press": 62,
    "click": 55
   },
   {
-   "name": "white",
-   "colour": "white",
+   "name": "grey",
+   "colour": "grey",
    "press": 63,
    "click": 56
   },
@@ -345,5 +345,5 @@
    "click": 57
   }
  ],
- "note": "knob 0..3 = blue, green, white, orange; 'press' is sent for a mouse press on an encoder (down, then up). proved: the firmware's response seen in the emulator (research/emulator.md, 'Keys'); the others follow the OP-1's key scan order."
+ "note": "knob 0..3 = blue, ochre, grey, orange (the Field's caps; the original OP-1's green and white are the Field's ochre and grey); 'press' is sent for a mouse press on an encoder (down, then up). proved: the firmware's response seen in the emulator (research/emulator.md, 'Keys'); the others follow the OP-1's key scan order."
 }

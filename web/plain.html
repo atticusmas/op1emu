@@ -76,8 +76,8 @@ function btn(parent, label, n, black) {
   b.addEventListener('contextmenu', (e) => { e.preventDefault(); if (latched.has(n)) { latched.delete(n); key(n, false); } else { latched.add(n); key(n, true); } });
   $(parent).appendChild(b);
 }
-const knobColours = ['#2f7fc1', '#3c9a5f', '#e4e4e0', '#e2582c'];
-['blue', 'green', 'white', 'orange'].forEach((name, k) => {
+const knobColours = ['#2f7fc1', '#a27b52', '#8a898b', '#e2582c'];  // the Field's caps: blue, ochre, grey, orange
+['blue', 'ochre', 'grey', 'orange'].forEach((name, k) => {
   const w = document.createElement('div'); w.className = 'knob';
   w.innerHTML = `<span style="background:${knobColours[k]}"></span>`;
   const minus = document.createElement('button'); minus.textContent = '−'; minus.onclick = () => send({ t: 'turn', knob: k, steps: -1 });

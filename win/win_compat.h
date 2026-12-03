@@ -10,6 +10,12 @@
 #include <io.h>
 #include <direct.h>
 #include <fcntl.h>
+#include <signal.h>
+
+/* Windows has no hangup signal (signal () refuses a number it does not know). Ctrl-Break, the console's other stop,
+   stands in: src/emu.c's --frame-every removes its file on it, then ends as Ctrl-Break would. SIGPIPE stays
+   undefined: live.c and usbmidi.c ask for it only where it exists. */
+#define SIGHUP SIGBREAK
 
 /* file offsets are 64 bits (long and the C runtime's off_t are 32 here): the emulated eMMC image passes 4 GB */
 #define _OFF_T_DEFINED
@@ -47,8 +53,26 @@ ssize_t pwrite (int fd, const void *buf, size_t n, off_t at);
 /* rename replaces an existing target, as POSIX does */
 int op1_rename (const char *from, const char *to);
 #define rename op1_rename
-#define mkdir(path, mode) _mkdir (path)
-#define rmdir _rmdir
+
+/* the two POSIX paths the sources name, "/dev/null" and "/tmp", are mapped by these, by op1_open, op1_rename,
+   opendir and the restart's copy of a log before they reach the C runtime (win_compat.c). stat (above) is _stat64 for
+   the structure and op1_stat64 for the call: a macro with arguments is replaced only where a "(" follows. */
+FILE *op1_fopen (const char *path, const char *mode);
+#define fopen op1_fopen
+int op1_unlink (const char *path);
+#define unlink op1_unlink
+int op1_remove (const char *path);
+#define remove op1_remove
+int op1_rmdir (const char *path);
+#define rmdir op1_rmdir
+int op1_mkdir (const char *path);
+#define mkdir(path, mode) op1_mkdir (path)
+int op1_stat64 (const char *path, struct _stat64 *st);
+#define _stat64(path, st) op1_stat64 ((path), (st))
+
+/* the environment and temporary folders (win_compat.c) */
+int setenv (const char *name, const char *value, int overwrite);
+char *mkdtemp (char *tmpl);
 
 /* the C runtime has no line buffering and refuses a buffer of size 0 (win_compat.c) */
 int op1_setvbuf (FILE *f, char *buf, int mode, size_t size);

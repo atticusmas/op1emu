@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/80c95a90-4d30-42ba-b2d9-668b8a619b4e
 | JIT (about 1.5x faster) | yes | no (the block engine alone) | no (the block engine alone) |
 | USB MIDI link to the emulated unit | Unix socket, `tcp:PORT`, or a CoreMIDI port | `tcp:PORT` only | Unix socket or `tcp:PORT` |
 | The unit's restart (`--restart`) | yes | yes | yes (ARM64 tried) |
-| `--msi`, `--wbuf`, `--sec-nest`, parity modes | yes | built, not yet tried | built, not yet tried |
+| `--msi`, `--wbuf`, `--sec-nest`, parity modes | yes | built, self-tests pass, first boots tried | built, not yet tried |
 
 Linux support comes from hooligan333's port ([docs/PORTING.md](docs/PORTING.md), "Linux"). An Intel Mac should build without the JIT, untested.
 

@@ -83,6 +83,9 @@ static int img (void)
   char p[700];
   snprintf (p, sizeof p, "%s/.emmc.img", emu_disk_dir);
   img_fd = open (p, O_RDWR | O_CREAT, 0644);
+#ifdef _WIN32
+  { void win_sparse (int fd); if (img_fd >= 0) win_sparse (img_fd); }   /* win/win_compat.c: NTFS leaves the holes out only when told */
+#endif
   snprintf (open_dir, sizeof open_dir, "%s", emu_disk_dir);
   return img_fd;
 }
@@ -734,6 +737,9 @@ int msi_selftest (void)
   st_cmd (35, 5000, 0x40); st_cmd (36, 5000, 0x40); st_cmd (38, 0, 0x40); st_go (CCLK_HZ / 100);
   u8 sec[512]; img_read (5000, sec, 512); int z = 1; for (int i = 0; i < 512; i++) if (sec[i] != (msi_erased_ff ? 0xff : 0)) z = 0;
   expect ("CMD35, 36, 38: the erase group reads as erased", z && card.erases == 1);
+#ifdef _WIN32
+  if (img_fd >= 0) { close (img_fd); img_fd = -1; }   /* a file that is open cannot be deleted here */
+#endif
   { char p[700]; snprintf (p, sizeof p, "%s/.emmc.img", dir); unlink (p); rmdir (dir); }
   printf ("%d checks, %d failed\n", st_n, st_fail);
   return st_fail != 0;

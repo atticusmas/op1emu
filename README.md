@@ -1,5 +1,7 @@
 # op1emu: an emulator of the OP-1 Field
 
+[![Ko-fi: tips welcome](https://img.shields.io/badge/Ko--fi-tips%20welcome-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/antinomicus)
+
 op1emu runs your OP-1 Field's own firmware (OS 1.7.3 with open-field's loader) on a computer. It emulates the ADSP-BF707's Blackfin+ core, its memory and interrupts, and the parts of the unit the firmware needs. You can play the unit in a browser (the live view) or script it in batch runs, with your own packs on it.
 
 **It holds code only.** No firmware, no copy of a unit's disk, no tapes, no TE font or pictures: you bring your own, from your own unit. GPL-3.0 (`core/bfin-sim.c` is GDB's Blackfin simulator). Not affiliated with Teenage Engineering.

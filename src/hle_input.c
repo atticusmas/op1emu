@@ -26,6 +26,8 @@
  *   9500 turn 0 3         knob 0 (blue), 1 (ochre), 2 (grey), 3 (orange), steps (negative the other way)
  *   9900 shot name        the frame buffer to out/shots/name.raw
  *   9950 jack in          a cable into the line input jack (jack out: taken out); see below
+ *   9000 down 30 vel 40   a key struck at velocity 40 (1..127; also `v=40`, and after press: `press 30 vel 40`);
+ *   9000 down 30 raw 300  the controller's own strike word 300 (0..65535) instead; see "Velocity" below
  *   when "TEXT" +MS press 6   an event set off by the firmware's log: MS after the first log line holding TEXT (any
  *                            event of the list but shot and jack; +MS may be left out: at once). Each fires once.
  *   # a comment
@@ -69,11 +71,24 @@
  * pressed) are sent as the controller's 54..57 and make the click as a hand's press does; a turn between the two
  * leaves the click out. A script's shots are taken at their own time as well (at the audio block's poll), not at the
  * main loop's next turn. Off by default: the runs stay as they were.
+ * Velocity (2026-12-06). With the keyboard's velocity on (shift + tempo; op1.json's kbd_velocity), the controller's
+ * key map comes in a longer form, 10 bytes: the 64 key bits, then a 16-bit word (little endian) for the strike. The
+ * handler (above) takes a down's velocity from that word, not 127, when the byte 0x84d213e8 is set and the message is
+ * 10 bytes or longer: through 0x8fca4b04, TE's curve, v = (ln word - A) * B, eased above 120 and below a floor c
+ * (a tenth of the slope past either), held to 1..127 and cut to an integer. A, B and c are words of the firmware's
+ * (0x8490d68c, 0x8490d688, 0x8490d690), set with the byte by the setting's function 0x8fca53a0 (which also tells the
+ * controller, message 0x4a). An event with `vel V` is sent as that long form, the word found by running the same curve
+ * here on the A, B and c the firmware holds at that moment (the word whose velocity lands nearest V + 0.5), so TE's
+ * own code turns it back into V; `raw W` sends the word W as it is. A velocity needs the controller's message, so a
+ * script with one sends its keys through the handler (as --kb-handler) unless --kb-uart is on. Keys without a
+ * velocity are sent as before (the 8-byte map: 127 whatever the setting). With the setting off the firmware ignores
+ * the word and plays 127, as the unit does. A velocity the curve cannot make is logged with the nearest it makes.
  * --key-log: a line for every record the firmware posts to the key thread (0x8c0b2794) and every count it adds to a
  * knob (0x8c0b294c), with the task that did it: to see when a key arrived, in either mode.
  */
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <sys/stat.h>
 #include "emu.h"
 
@@ -88,10 +103,9 @@
 #define KB_OBJECT    0x8497d840      /* its object: the map of the keys held at +0x823c (0..31) and +0x8240 (32..63) */
 int emu_kb_handler;                  /* --kb-handler */
 static u64 kb_held;
-
 enum { EV_DOWN, EV_UP, EV_TURN, EV_SHOT, EV_JACK };
 void hle_input_live_init (void);
-struct ev { u64 ms; int kind, a, b; char name[64]; int taken; };
+struct ev { u64 ms; int kind, a, b; char name[64]; int taken; int vel, word1; };   /* vel 1..127 or 0; word1: raw word + 1, or 0 */
 static struct ev *evs;
 static int nev, next_ev;
 /* events set off by a log line (when "TEXT" +MS ...): waiting, then due at a time */
@@ -100,6 +114,74 @@ static struct trig *trigs;
 static int ntrig;
 static struct ev tq[64];
 static int ntq;
+
+#define KB_VEL_ON    0x84d213e8      /* byte: the keyboard's velocity is on (the long map's word is read) */
+#define KB_VEL_CURVE 0x8490d688      /* float B (slope), float A (offset of ln word), int c (the floor) */
+
+/* TE's curve (0x8fca4b04) as the firmware computes it, in floats, before it is held to 1..127 */
+static float vel_curve (u32 word, float a, float b, float c)
+{
+  float l = logf ((float) word);
+  float y = l - a;
+  y = y * b;
+  if (y > 120.0f) { float t = y - 120.0f; t = t * 0.9f; y = y - t; }
+  else if (y < c) { float t = c - y; t = t * 0.9f; y = t + y; }
+  return y;
+}
+static int vel_of (float y) { if (!(y > 1.0f)) y = 1.0f; if (!(y < 127.0f)) y = 127.0f; return (int) y; }
+static float f_of (u32 w) { float f; memcpy (&f, &w, 4); return f; }
+/* the controller's word for an event: its raw word, or the word TE's curve turns into its velocity (1 if none) */
+static int vel_word (const struct ev *e, int *made)
+{
+  if (e->word1) { *made = -1; return e->word1 - 1; }
+  float b = f_of (mem_read32 (KB_VEL_CURVE)), a = f_of (mem_read32 (KB_VEL_CURVE + 4));
+  float c = (float) (int) mem_read32 (KB_VEL_CURVE + 8);
+  float want = e->vel == 127 ? 128.0f : e->vel + 0.5f;
+  int best = -1, near = 0; float bd = 1e30f, nd = 1e30f;
+  for (u32 w = 0; w < 65536; w++) {
+    float y = vel_curve (w, a, b, c);   /* word 0: ln 0 is -inf, the floor's sum NaN, held to 1 (the unit's lone 1s) */
+    int v = vel_of (y);
+    if (v == e->vel) { float d = isnan (y) ? 0.45f : fabsf (y - want); if (d < bd) { bd = d; best = (int) w; } }
+    else { float d = (float) abs (v - e->vel); if (d < nd) { nd = d; near = (int) w; } }
+  }
+  if (best < 0) {
+    best = near;
+    LOG ("input: velocity %d cannot be made by the firmware's curve now (A %g, B %g, c %g): word %d gives %d\n", e->vel,
+         (double) a, (double) b, (double) c, best, vel_of (vel_curve ((u32) best, a, b, c)));
+  }
+  *made = vel_of (vel_curve ((u32) best, a, b, c));
+  if (!mem_read8 (KB_VEL_ON)) {
+    static int said;
+    if (!said++) LOG ("input: the keyboard's velocity is off (0x84d213e8 is 0): the firmware plays 127 whatever the word\n");
+    *made = 127;
+  }
+  return best;
+}
+static int script_vel;               /* the script has an event with a velocity or a word */
+/* " vel V raw W" / " v=V" after an event: into e; 0, or -1 when a word is wrong */
+static int parse_vel (const char *s, struct ev *e)
+{
+  char tok[32];
+  int n;
+  while (sscanf (s, "%31s%n", tok, &n) == 1) {
+    s += n;
+    long v;
+    if (!strcmp (tok, "vel") || !strcmp (tok, "raw")) {
+      int raw = tok[0] == 'r';
+      if (sscanf (s, "%ld%n", &v, &n) != 1) return -1;
+      s += n;
+      if (raw) { if (v < 0 || v > 65535) return -1; e->word1 = (int) v + 1; }
+      else { if (v < 1 || v > 127) return -1; e->vel = (int) v; }
+    }
+    else if (!strncmp (tok, "v=", 2)) { v = strtol (tok + 2, 0, 10); if (v < 1 || v > 127) return -1; e->vel = (int) v; }
+  }
+  if (e->vel || e->word1) {
+    if (e->kind != EV_DOWN) return -1;
+    script_vel = 1;
+  }
+  return 0;
+}
+
 
 /* a call into the firmware made from a hook: the registers as they were, restored when it returns */
 static struct bfin_cpu_state saved;
@@ -290,11 +372,15 @@ static int kb_send (const struct ev *e, u64 at)
   if (key < 0 || key > 63) return 0;
   u64 bit = 1ull << key;
   kb_held = e->kind == EV_DOWN ? kb_held | bit : kb_held & ~bit;
-  u8 pay[8];
+  u8 pay[10];
   for (int i = 0; i < 8; i++) pay[i] = (u8) (kb_held >> (8 * i));
-  kb_frame (0x42, pay, 8, at);
-  LOG ("input: %.3f s: key %d %s (the controller's report %016llx, on the line at %.6f s)\n", (double) emu_time / CCLK_HZ, e->a,
-       e->kind == EV_DOWN ? "down" : "up", (unsigned long long) kb_held, (double) kb_last_sent / CCLK_HZ);
+  int made = 0, w = 0, n = 8;
+  if (e->kind == EV_DOWN && (e->vel || e->word1)) { w = vel_word (e, &made); pay[8] = (u8) w; pay[9] = (u8) (w >> 8); n = 10; }
+  kb_frame (0x42, pay, n, at);
+  char vs[64] = "";
+  if (n == 10) snprintf (vs, sizeof vs, ", strike word %d: velocity %d", w, made);
+  LOG ("input: %.3f s: key %d %s (the controller's report %016llx%s, on the line at %.6f s)\n", (double) emu_time / CCLK_HZ, e->a,
+       e->kind == EV_DOWN ? "down" : "up", (unsigned long long) kb_held, vs, (double) kb_last_sent / CCLK_HZ);
   snprintf (hle_input_last, sizeof hle_input_last, "%s %d at %llu ms", e->kind == EV_DOWN ? "down" : "up", e->a, (unsigned long long) (emu_time / (CCLK_HZ / 1000)));
   return 1;
 }
@@ -396,11 +482,18 @@ static int h_main_loop (u32 pc, void *a)
       u64 bit = 1ull << e->a;
       kb_held = e->kind == EV_DOWN ? kb_held | bit : kb_held & ~bit;
       u32 msg = ((SPREG - 96) & ~3u) + 32;
-      u8 m[12] = { 0, 0, 0x42, 8 };
+      u8 m[16] = { 0, 0, 0x42, 8 };
       for (int i = 0; i < 8; i++) m[4 + i] = kb_held >> (8 * i);
+      int made = 0, w = 0;
+      char vs[64] = "";
+      if (e->kind == EV_DOWN && (e->vel || e->word1)) {     /* the long form: the strike's word after the map */
+        w = vel_word (e, &made);
+        m[3] = 10; m[12] = (u8) w; m[13] = (u8) (w >> 8);
+        snprintf (vs, sizeof vs, "; strike word %d: velocity %d", w, made);
+      }
       mem_write_buf (msg, m, sizeof m);
-      LOG ("input: %.3f s: key %d %s (the controller's report to its handler: %016llx held)\n", (double) emu_time / CCLK_HZ,
-           e->a, e->kind == EV_DOWN ? "down" : "up", (unsigned long long) kb_held);
+      LOG ("input: %.3f s: key %d %s (the controller's report to its handler: %016llx held%s)\n", (double) emu_time / CCLK_HZ,
+           e->a, e->kind == EV_DOWN ? "down" : "up", (unsigned long long) kb_held, vs);
       snprintf (hle_input_last, sizeof hle_input_last, "%s %d at %llu ms", e->kind == EV_DOWN ? "down" : "up", e->a,
                 (unsigned long long) (emu_time / (CCLK_HZ / 1000)));
       call_fw2 (pc, KB_HANDLER, KB_OBJECT, msg);
@@ -450,6 +543,10 @@ void hle_input_load (const char *path)
       n = sscanf (r, "%31s %63s %d", what, arg, &b);
       t->e = (struct ev) { 0, 0, atoi (arg), b, "" };
       if (n < 1) { fprintf (stderr, "input: a when line without its event: %s\n", line); exit (2); }
+      if (!strcmp (what, "down") || !strcmp (what, "press")) {
+        t->e.kind = EV_DOWN;
+        if (parse_vel (r, &t->e)) { fprintf (stderr, "input: a velocity is vel 1..127, v=1..127 or raw 0..65535, on a down or press: %s\n", line); exit (2); }
+      }
       if (!strcmp (what, "down")) t->e.kind = EV_DOWN;
       else if (!strcmp (what, "up")) t->e.kind = EV_UP;
       else if (!strcmp (what, "turn")) t->e.kind = EV_TURN;
@@ -459,6 +556,7 @@ void hle_input_load (const char *path)
         trigs = realloc (trigs, (ntrig + 1) * sizeof *trigs);
         trigs[ntrig] = trigs[ntrig - 1];
         trigs[ntrig].e.kind = EV_UP;
+        trigs[ntrig].e.vel = trigs[ntrig].e.word1 = 0;
         trigs[ntrig].delay += 80;
       }
       else { fprintf (stderr, "input: a when line takes down, up, press or turn: %s\n", line); exit (2); }
@@ -469,6 +567,10 @@ void hle_input_load (const char *path)
     if (n < 2) continue;
     if (nev + 2 > cap) { cap = cap ? cap * 2 : 64; evs = realloc (evs, cap * sizeof *evs); }
     struct ev e = { ms, 0, atoi (arg), b, "" };
+    if (!strcmp (what, "down") || !strcmp (what, "press")) {
+      e.kind = EV_DOWN;
+      if (parse_vel (line, &e)) { fprintf (stderr, "input: a velocity is vel 1..127, v=1..127 or raw 0..65535, on a down or press: %s\n", line); exit (2); }
+    }
     if (!strcmp (what, "down")) e.kind = EV_DOWN;
     else if (!strcmp (what, "up")) e.kind = EV_UP;
     else if (!strcmp (what, "turn")) e.kind = EV_TURN;
@@ -476,7 +578,7 @@ void hle_input_load (const char *path)
     else if (!strcmp (what, "jack")) { e.kind = EV_JACK; e.a = !strcmp (arg, "in"); }
     else if (!strcmp (what, "press")) {
       e.kind = EV_DOWN; evs[nev++] = e;
-      e.kind = EV_UP; e.ms = ms + 80;
+      e.kind = EV_UP; e.ms = ms + 80; e.vel = e.word1 = 0;
     }
     else { fprintf (stderr, "input: what is '%s'? (%s)\n", what, line); exit (2); }
     evs[nev++] = e;
@@ -485,6 +587,10 @@ void hle_input_load (const char *path)
   /* a stable sort: events of one time keep the script's order */
   for (int i = 1; i < nev; i++)
     for (int j = i; j > 0 && evs[j - 1].ms > evs[j].ms; j--) { struct ev t = evs[j]; evs[j] = evs[j - 1]; evs[j - 1] = t; }
+  if (script_vel && !emu_kb_uart && !emu_kb_handler) {
+    emu_kb_handler = 1;
+    fprintf (stderr, "input: the script gives velocities: keys go through the keyboard controller's handler (as --kb-handler)\n");
+  }
   hle_input_live_init ();
   if (ntrig) fprintf (stderr, "input: %d event(s) and %d set off by the log from %s\n", nev, ntrig, path);
   else fprintf (stderr, "input: %d event(s) from %s\n", nev, path);

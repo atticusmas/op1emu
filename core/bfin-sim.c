@@ -1569,6 +1569,24 @@ rnd16 (bu64 val)
   return val | sgnbits;
 }
 
+/* a multiplier result rounded to its high half as ASTAT's RND_MOD says (the ADSP-BF70x Blackfin+ Programming
+   Reference, "Rounding MAC Results" and "Biased Rounding", pp. 2-12 .. 2-14, Table 2-7: 0 unbiased, a tie to even;
+   1 biased, a tie (low half 0x8000) up; "Mult16", p. 8-84, and "Mac16WithMv", p. 8-71: every rounding version but
+   (IS), (IU), (ISS2)). Only extract_mult's rounding modes take it: rnd16's other caller, Rd.x = (A0 += A1), is not
+   covered by those pages.  */
+static bu64
+rnd16_mod (SIM_CPU *cpu, bu64 val)
+{
+  bu64 sgnbits;
+
+  if (!ASTATREG (rnd_mod))
+    return rnd16 (val);
+  val += 0x8000;
+  sgnbits = val & 0xffff000000000000ull;
+  val >>= 16;
+  return val | sgnbits;
+}
+
 static bu64
 trunc16 (bu64 val)
 {
@@ -1633,13 +1651,13 @@ extract_mult (SIM_CPU *cpu, bu64 res, int mmod, int MM,
       case 0:
       case M_W32:
       case M_IH:
-	return saturate_s16 (rnd16 (res), overflow);
+	return saturate_s16 (rnd16_mod (cpu, res), overflow);
       case M_IS:
 	return saturate_s16 (res, overflow);
       case M_FU:
 	if (MM)
-	  return saturate_s16 (rnd16 (res), overflow);
-	return saturate_u16 (rnd16 (res), overflow);
+	  return saturate_s16 (rnd16_mod (cpu, res), overflow);
+	return saturate_u16 (rnd16_mod (cpu, res), overflow);
       case M_IU:
 	if (MM)
 	  return saturate_s16 (res, overflow);
@@ -1653,7 +1671,7 @@ extract_mult (SIM_CPU *cpu, bu64 res, int mmod, int MM,
 	return saturate_u16 (trunc16 (res), overflow);
 
       case M_S2RND:
-	return saturate_s16 (rnd16 (res << 1), overflow);
+	return saturate_s16 (rnd16_mod (cpu, res << 1), overflow);
       case M_ISS2:
 	return saturate_s16 (res << 1, overflow);
       default:
@@ -2653,22 +2671,32 @@ decode_ALU2op_0 (SIM_CPU *cpu, bu16 iw0)
   if (opc == 0)
     {
       TRACE_INSN (cpu, "R%i >>>= R%i;", dst, src);
-      SET_DREG (dst, ashiftrt (cpu, DREG (dst), DREG (src), 32));
+      /* the whole register is the count, unsigned; above 0x1F the result is 0 or 0xFFFFFFFF, the sign (the ADSP-BF70x
+	 Blackfin+ Programming Reference, Table 8-12, p. 8-111), with AZ, AN set or cleared and V cleared as for any
+	 count: ashiftrt by 32 gives that. The count was passed as an int, so 0x80000000 and above were negative
+	 counts; a unit (2026-12-01, a known-answer pack) gives the sign for 0x80000000, 0xFFFFFFC1, 0xFFFFFFFF */
+      SET_DREG (dst, ashiftrt (cpu, DREG (dst), DREG (src) <= 0x1F ? DREG (src) : 32, 32));
     }
   else if (opc == 1)
     {
       bu32 val;
       TRACE_INSN (cpu, "R%i >>= R%i;", dst, src);
+      /* the whole register is the count; above 0x1F the result is 0, and AZ, AN and V follow it as for any count
+	 (the ADSP-BF70x Blackfin+ Programming Reference, Table 8-16, p. 8-120; Table 2-11, p. 2-40: AZ, AN set or
+	 cleared, V cleared): lshiftrt by 32 gives 0 with those flags */
       if (DREG (src) <= 0x1F)
 	val = lshiftrt (cpu, DREG (dst), DREG (src), 32);
       else
-	val = 0;
+	val = lshiftrt (cpu, DREG (dst), 32, 32);
       SET_DREG (dst, val);
     }
   else if (opc == 2)
     {
       TRACE_INSN (cpu, "R%i <<= R%i;", dst, src);
-      SET_DREG (dst, lshift (cpu, DREG (dst), DREG (src), 32, 0, 0));
+      /* the whole register is the count, unsigned; above 0x1F the result is 0 (Table 8-16, p. 8-120), AZ set, AN and V
+	 cleared: lshift by 32 gives that. As for >>>=, a count of 0x80000000 and above was negative (the value was
+	 left, or shifted by the count's low bits); a unit (2026-12-01, a known-answer pack) gives 0 */
+      SET_DREG (dst, lshift (cpu, DREG (dst), DREG (src) <= 0x1F ? DREG (src) : 32, 32, 0, 0));
     }
   else if (opc == 3)
     {
@@ -2771,6 +2799,12 @@ decode_PTR2op_0 (SIM_CPU *cpu, bu16 iw0)
     {
       TRACE_INSN (cpu, "%s = %s << 2", dst_name, src_name);
       SET_PREG (dst, PREG (src) << 2);
+    }
+  else if (opc == 2)
+    {
+      /* the ADSP-BF70x Blackfin+ Programming Reference, "LShiftPtr" (p. 8-101) and its Ptr2op table: OPC 010 */
+      TRACE_INSN (cpu, "%s = %s << 1", dst_name, src_name);
+      SET_PREG (dst, PREG (src) << 1);
     }
   else if (opc == 3)
     {
@@ -3976,6 +4010,12 @@ decode_dsp32mac_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
   if (((1 << mmod) & (P ? 0x131b : 0x1b5f)) == 0)
     illegal_instruction (cpu);
 
+  /* a pair is R1:0, R3:2, R5:4 or R7:6 (the ADSP-BF70x Blackfin+ Programming Reference, "Dual 16-bit MAC
+     Operations", p. 2-29): with an odd dst MAC1 would write R(dst + 1), R7 giving P0. Refused, as
+     decode_dsp32mult_0 refuses it.  */
+  if (P && (dst & 1) && (w0 || w1))
+    illegal_instruction (cpu);
+
   /* First handle MAC1 side.  */
   if (w1 == 1 || op1 != 3)
     {
@@ -4286,69 +4326,28 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
  alu_b2:
   if ((aop == 1 || aop == 0) && aopcde == 5 && x == 0 && s == 0)
     {
-      bs32 val0 = DREG (src0);
-      bs32 val1 = DREG (src1);
-      bs32 res;
-      bs32 signRes;
-      bs32 ovX, sBit1, sBit2, sBitRes1, sBitRes2;
+      bs64 val0 = (bs32) DREG (src0);
+      bs64 val1 = (bs32) DREG (src1);
+      bs64 t;
+      bu32 res;
+      int ovX;
 
       TRACE_INSN (cpu, "R%i.%s = R%i %s R%i (RND12)", dst0, HL ? "L" : "H",
 		  src0, aop & 0x1 ? "-" : "+", src1);
 
-      /* If subtract, just invert and add one.  */
-      if (aop & 0x1)
-	{
-	  if (val1 == 0x80000000)
-	    val1 = 0x7FFFFFFF;
-	  else
-	    val1 = ~val1 + 1;
-	}
-
-      /* Get the sign bits, since we need them later.  */
-      sBit1 = !!(val0 & 0x80000000);
-      sBit2 = !!(val1 & 0x80000000);
-
-      res = val0 + val1;
-
-      sBitRes1 = !!(res & 0x80000000);
-      /* Round to the 12th bit.  */
-      res += 0x0800;
-      sBitRes2 = !!(res & 0x80000000);
-
-      signRes = res;
-      signRes >>= 27;
-
-      /* Overflow if
-           pos + pos = neg
-           neg + neg = pos
-           positive_res + positive_round = neg
-         Shift and upper 4 bits where not the same.  */
-      if ((!(sBit1 ^ sBit2) && (sBit1 ^ sBitRes1))
-	  || (!sBit1 && !sBit2 && sBitRes2)
-	  || ((signRes != 0) && (signRes != -1)))
-	{
-	  /* Both X1 and X2 Neg res is neg overflow.  */
-	  if (sBit1 && sBit2)
-	    res = 0x80000000;
-	  /* Both X1 and X2 Pos res is pos overflow.  */
-	  else if (!sBit1 && !sBit2)
-	    res = 0x7FFFFFFF;
-	  /* Pos+Neg or Neg+Pos take the sign of the result.  */
-	  else if (sBitRes1)
-	    res = 0x80000000;
-	  else
-	    res = 0x7FFFFFFF;
-
-	  ovX = 1;
-	}
-      else
-	{
-	  /* Shift up now after overflow detection.  */
-	  ovX = 0;
-	  res <<= 4;
-	}
-
-      res >>= 16;
+      /* the exact sum or difference (33 bits), rounded at bit 12 (biased), saturated to 16 bits: the ADSP-BF70x
+	 Blackfin+ Programming Reference, "AddSubRnd12" (p. 8-207: prescale up by 4, add or subtract, round and
+	 saturate the upper 16 bits). GDB's code negated Rt in 32 bits and took -0x80000000 as 0x7FFFFFFF, one less
+	 than it is; a unit (2026-12-01, a known-answer pack) gives the exact value: 0x80000800 - 0x80000000 rounds
+	 to 1 with no flag, where that gave 0 with AZ */
+      t = (aop & 0x1) ? val0 - val1 : val0 + val1;
+      t = (t + 0x800) >> 12;
+      ovX = t > 0x7fff || t < -0x8000;
+      if (t > 0x7fff)
+	t = 0x7fff;
+      else if (t < -0x8000)
+	t = -0x8000;
+      res = (bu32) t & 0xffff;
 
       if (HL)
 	STORE (DREG (dst0), REG_H_L (res << 16, DREG (dst0)));
@@ -4365,23 +4364,18 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
  alu_b3:
   if ((aop == 2 || aop == 3) && aopcde == 5 && x == 1 && s == 0)
     {
-      bs32 val0 = DREG (src0);
-      bs32 val1 = DREG (src1);
-      bs32 res;
+      bs64 val0 = (bs32) DREG (src0);
+      bs64 val1 = (bs32) DREG (src1);
+      bu32 res;
 
       TRACE_INSN (cpu, "R%i.%s = R%i %s R%i (RND20)", dst0, HL ? "L" : "H",
 		  src0, aop & 0x1 ? "-" : "+", src1);
 
-      /* If subtract, just invert and add one.  */
-      if (aop & 0x1)
-	val1 = ~val1 + 1;
-
-      res = (val0 >> 4) + (val1 >> 4) + (((val0 & 0xf) + (val1 & 0xf)) >> 4);
-      res += 0x8000;
-      /* Don't sign extend during the shift.  */
-      res = ((bu32)res >> 16);
-
-      /* Don't worry about overflows, since we are shifting right.  */
+      /* the exact sum or difference, rounded at bit 20 (biased): "AddSubRnd20" (p. 8-208). It is within
+	 -0x1000 .. 0x1000: nothing to saturate, V cleared. GDB's code negated Rt in 32 bits, so Ra - 0x80000000
+	 came out as Ra + 0x80000000; a unit (2026-12-01, a known-answer pack) gives the exact value: 0 - 0x80000000
+	 rounds to 0x0800 with no flag, where that gave 0xF800 with AN */
+      res = (bu32) ((((aop & 0x1) ? val0 - val1 : val0 + val1) + 0x80000) >> 20) & 0xffff;
 
       if (HL)
 	STORE (DREG (dst0), REG_H_L (res << 16, DREG (dst0)));
@@ -4458,19 +4452,19 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       TRACE_INSN (cpu, "A0 -= A1%s;", s ? " (W32)" : "");
 
       acc0 -= acc1;
-      if ((bs64)acc0 < -0x8000000000ll)
+      if (s == 1)
+	{
+	  /* A0 -= A1 (W32): the difference saturated at signed 32 bits, sign-extended into A0.X, AV0 and AV0S when it
+	     saturates (see A0 += A1 (W32) below) */
+	  if ((bs64)acc0 > 0x7fffffffll)
+	    acc0 = 0x7fffffffull, sat = 1;
+	  else if ((bs64)acc0 < -0x80000000ll)
+	    acc0 = -0x80000000ull, sat = 1;
+	}
+      else if ((bs64)acc0 < -0x8000000000ll)
 	acc0 = -0x8000000000ull, sat = 1;
       else if ((bs64)acc0 >= 0x7fffffffffll)
 	acc0 = 0x7fffffffffull, sat = 1;
-
-      if (s == 1)
-	{
-	  /* A0 -= A1 (W32)  */
-	  if (acc0 & (bu64)0x8000000000ll)
-	    acc0 &= 0x80ffffffffll, sat = 1;
-	  else
-	    acc0 &= 0xffffffffll;
-	}
       STORE (AXREG (0), (acc0 >> 32) & 0xff);
       STORE (AWREG (0), acc0 & 0xffffffff);
       STORE (ASTATREG (az), acc0 == 0);
@@ -4959,19 +4953,25 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	}
 
       acc0 += acc1;
-      acc0 = saturate_s40_astat (acc0, &v);
-
-      if (aop == 2 && s == 1)   /* A0 += A1 (W32)  */
+      if (aop == 2 && s == 1)
 	{
-	  if (acc0 & (bs40)0x8000000000ll)
-	    acc0 &= 0x80ffffffffll;
-	  else
-	    acc0 &= 0xffffffffll;
+	  /* A0 += A1 (W32): "signed saturate the result at 32 bits, sign extended" (the ADSP-BF70x Blackfin+
+	     Programming Reference, "AddSubAcc", p. 8-13); AV0 set when it saturates, cleared otherwise, AV0S set with
+	     it (Table 2-18, p. 2-47). A unit answered so (2026-12-01, a known-answer pack): 0x7fffffff + 1 gives
+	     00:7fffffff with AV0, AV0S; ff:80000000 + ff:ffffffff gives ff:80000000 with AV0, AV0S, AN, AC0; the
+	     same for -= below. This core masked the 40-bit sum instead (00:80000000, 80:7fffffff) */
+	  v = acc0 > 0x7fffffffll || acc0 < -0x80000000ll;
+	  if (acc0 > 0x7fffffffll)
+	    acc0 = 0x7fffffffll;
+	  else if (acc0 < -0x80000000ll)
+	    acc0 = -0x80000000ll;
 	}
+      else
+	acc0 = saturate_s40_astat (acc0, &v);
 
       STORE (AXREG (0), acc0 >> 32);
       STORE (AWREG (0), acc0);
-      SET_ASTATREG (av0, v && acc1);
+      SET_ASTATREG (av0, (aop == 2 && s == 1) ? v : v && acc1);
       if (v)
 	SET_ASTATREG (av0s, v);
 
@@ -5068,8 +5068,12 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       else
 	val0 = acc1 - acc0;
 
+      /* saturate_s32 sets *overflow only when it saturates: sat starts at 0 for each (it was read uninitialised, so
+	 V and VS came on with no overflow) */
+      sat = 0;
       sval0 = saturate_s32 (val0, &sat);
       sat_i = sat;
+      sat = 0;
       sval1 = saturate_s32 (val1, &sat);
       sat_i |= sat;
       if (s)
@@ -5319,12 +5323,18 @@ decode_dsp32alu_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 
       TRACE_INSN (cpu, "R%i = - R%i%s;", dst0, src0, amod1 (s, 0));
 
+      /* V: the negation of 0x80000000 overflows, saturated (S) or not (NS); cleared otherwise; VS stays set (the
+	 ADSP-BF70x Blackfin+ Programming Reference, "Neg32", pp. 8-42, 8-43: VS, V, AN, AZ; Table 2-18) */
+      SET_ASTATREG (v, val == 0x80000000);
+      if (val == 0x80000000)
+	SET_ASTATREG (vs, 1);
+      /* AC0 (and its copy): the carry of 0 - Rs, set when Rs is 0 and cleared otherwise, as the 16-bit Rd = -Rs
+	 (ALU2op opc 14) sets it. Table 2-9 (p. 2-21) marks AC0 for "Dreg = -Dreg"; the Neg32 page does not. A unit
+	 answered so for (NS) (2026-12-01, a known-answer pack: 0 sets AC0, 5 clears an AC0 set before); (S) by the
+	 same reading, not run there */
+      SET_ASTATREG (ac0, val == 0);
       if (s && val == 0x80000000)
-	{
-	  val = 0x7fffffff;
-	  SET_ASTATREG (v, 1);
-	  SET_ASTATREG (vs, 1);
-	}
+	val = 0x7fffffff;
       else if (val == 0x80000000)
 	val = 0x80000000;
       else
@@ -6004,8 +6014,10 @@ decode_dsp32shift_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
          Using (X) sign-extends the fg bit field.  */
       bu32 fg = DREG (src0);
       bu32 bg = DREG (src1);
-      bu32 len = fg & 0x1f;
-      bu32 mask = (1 << min (16, len)) - 1;
+      /* L above 16 (the reference gives 0 .. 16) is taken as 16, in both forms (the (X) form shifted by 16 - L, a
+	 negative count, before) */
+      bu32 len = min (16, fg & 0x1f);
+      bu32 mask = (1 << len) - 1;
       bu32 fgnd = (fg >> 16) & mask;
       int shft = ((fg >> 8) & 0x1f);
 
@@ -6014,15 +6026,29 @@ decode_dsp32shift_0 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 
       if (sop == 3)
 	{
-	  /* Sign extend the fg bit field.  */
-	  mask = -1;
-	  fgnd = ((bs32)(bs16)(fgnd << (16 - len))) >> (16 - len);
+	  /* (X): bg's bits below p, the field at p, sign-extended from its top bit p + L - 1; with L 0 that is bg's
+	     bit p - 1 (p 0: 0); bits above 31 are lost (the ADSP-BF70x Blackfin+ Programming Reference,
+	     "Shift_Deposit", pp. 8-24, 8-25: its boundary cases, the example L 0, p 16, bg 0x8123 giving
+	     0xFFFF8123) */
+	  bu32 top = shft + len;
+	  bu64 v = (bg & (((bu64) 1 << shft) - 1)) | ((bu64) fgnd << shft);
+	  if (top == 0)
+	    bg = 0;
+	  else if (top >= 32)
+	    bg = (bu32) v;
+	  else
+	    {
+	      bu32 keep = ((bu32) 1 << top) - 1;
+	      bg = ((bu32) v & keep) | (((v >> (top - 1)) & 1) ? ~keep : 0);
+	    }
 	}
-      fgnd <<= shft;
-      mask <<= shft;
-      bg &= ~mask;
-
-      bg |= fgnd;
+      else
+	{
+	  fgnd <<= shft;
+	  mask <<= shft;
+	  bg &= ~mask;
+	  bg |= fgnd;
+	}
       STORE (DREG (dst0), bg);
       setflags_logical (cpu, bg);
     }
@@ -6605,6 +6631,22 @@ bfplus_round_hi (SIM_CPU *cpu, __int128 v)
   return hi;
 }
 
+/* V and its copy for a 32 x 32 multiply's register result, VS when V is set (the ADSP-BF70x Blackfin+ Programming
+   Reference, Table 2-10 "MAC Instructions and Status": every form that writes a register sets or clears V; Table
+   2-18: V is "set when the most recent ALU0 or MAC0 operation result targeting a non-accumulator register
+   overflowed, otherwise it is cleared", VS set with it and left set). Overflowed: the result's true value is not in
+   the register's range and it was saturated. In an NS mode (IS,NS, IU,NS) a result that wraps sets no V (and an
+   A1:0 that wraps no AV0): a unit's answer (2026-12-01, a known-answer pack: R1:0 = A1:0 (IS,NS) with a value
+   beyond 64 bits signed, V clear; A1:0 += in IS,NS past 2^71, AV0 clear). Queued (STORE), as the registers.  */
+static void
+bfplus_set_v (SIM_CPU *cpu, int ovf)
+{
+  STORE (ASTATREG (v), ovf);
+  STORE (ASTATREG (v_copy), ovf);
+  if (ovf)
+    STORE (ASTATREG (vs), 1);
+}
+
 /* emulator-perf: always_inline, for the block engine's specialized handlers (tools/gen_fast.py) */
 static inline __attribute__((always_inline)) void
 decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
@@ -6626,10 +6668,12 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
      R3 = ceil(2^36 / 28), then >>> 4 (the tape browser's vector of records, 0x8c0d73de). Shifted, every such
      division gave twice the answer, and the tape browser (shift + tape) copied twice its records and stopped the
      firmware (research/emulator.md, "A fault found") */
+  /* the special case: 0x80000000 * 0x80000000 is 1.0, which a register cannot hold (V) */
+  int special = 0;
   if (!integer && is_signed && !mixed)
     {
       if (DREG (src0) == 0x80000000 && DREG (src1) == 0x80000000 && !mixed)
-	prod = ((__int128) 1 << 63) - 1;
+	prod = ((__int128) 1 << 63) - 1, special = 1;
       else
 	prod <<= 1;
     }
@@ -6641,11 +6685,15 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	  bu64 r = (bu64) prod;
 	  STORE (DREG (dst & ~1), (bu32) r);
 	  STORE (DREG (dst | 1), (bu32) (r >> 32));
+	  bfplus_set_v (cpu, special);
 	  return;
 	}
       bu32 r;
+      int ovf = special;
       if (integer)
 	{
+	  __int128 lo = is_signed ? -(__int128) 0x80000000 : 0, hi = is_signed ? 0x7fffffff : 0xffffffff;
+	  ovf = !ns && (prod < lo || prod > hi);
 	  if (ns)
 	    r = (bu32) prod;
 	  else if (is_signed)
@@ -6657,10 +6705,11 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	{
 	  __int128 x = trunc ? prod >> 32 : bfplus_round_hi (cpu, prod);
 	  if (is_signed && x > 0x7fffffff)
-	    x = 0x7fffffff;
+	    x = 0x7fffffff, ovf = 1;
 	  r = (bu32) x;
 	}
       STORE (DREG (dst), r);
+      bfplus_set_v (cpu, ovf);
       return;
     }
 
@@ -6687,10 +6736,22 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
       {
 	__int128 lo = acc_signed ? -((__int128) 1 << 71) : 0;
 	__int128 hi = acc_signed ? ((__int128) 1 << 71) - 1 : ((__int128) 1 << 72) - 1;
-	if (acc < lo)
+	/* AV0, AV0S: A1:0 overflowed (Table 2-10: the A1:0 forms set or clear AV0 and leave AV1; Table 2-18) */
+	int aovf = !ns && (acc < lo || acc > hi);
+	/* in the NS modes (IS,NS and IU,NS) A1:0 is not saturated: it wraps at 72 bits. A unit's answer (2026-12-01, a
+	   known-answer pack): A1:0 = 7f:ffffffff:fffffff0, A1:0 += 0x10000 * 0x10000 (IS,NS) gives
+	   80:00000000:fffffff0, where saturating gave 7f:ffffffff:ffffffff. The reference (p. 2-23: "The NS option
+	   prevents saturation ... the specified result register") does not say whether A1:0 is such a register.
+	   IU,NS, and A1:0 = or -= in an NS mode, take the same rule: not run on the unit */
+	if (ns)
+	  acc = acc_signed ? (__int128) ((unsigned __int128) acc << 56) >> 56 : acc & (((__int128) 1 << 72) - 1);
+	else if (acc < lo)
 	  acc = lo;
 	else if (acc > hi)
 	  acc = hi;
+	STORE (ASTATREG (av0), aovf);
+	if (aovf)
+	  STORE (ASTATREG (av0s), 1);
 	STORE (AWREG (0), (bu32) acc);
 	STORE (AWREG (1), (bu32) (acc >> 32));
 	STORE (AXREG (0), 0);
@@ -6703,21 +6764,29 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
     if (w0 && P)
       {
 	__int128 v = acc;
+	__int128 lo = acc_signed ? -((__int128) 1 << 63) : 0;
+	__int128 hi = acc_signed ? ((__int128) 1 << 63) - 1 : ((__int128) 1 << 64) - 1;
+	int ovf = !ns && (v < lo || v > hi);
 	if (!ns)
-	  {
-	    __int128 lo = acc_signed ? -((__int128) 1 << 63) : 0;
-	    __int128 hi = acc_signed ? ((__int128) 1 << 63) - 1 : ((__int128) 1 << 64) - 1;
-	    v = v < lo ? lo : v > hi ? hi : v;
-	  }
+	  v = v < lo ? lo : v > hi ? hi : v;
 	STORE (DREG (dst & ~1), (bu32) v);
 	STORE (DREG (dst | 1), (bu32) ((bu64) v >> 32));
+	bfplus_set_v (cpu, ovf);
+	/* AZ and AN from the pair's 64 bits (the ADSP-BF70x Blackfin+ Programming Reference, "MvAxToDreg", p. 8-58:
+	   AZ, AN, V, VS affected). A unit's answer (2026-12-01, a known-answer pack): R1:0 = A1:0 (IS,NS) with A1:0
+	   00:80000000:00000001 gives R1:0 80000000:00000001 and AN set */
+	STORE (ASTATREG (az), (bu64) v == 0);
+	STORE (ASTATREG (an), ((bu64) v >> 63) & 1);
 	return;
       }
     if (w0)
       {
 	bu32 r;
+	int ovf;
 	if (integer)
 	  {
+	    __int128 lo = is_signed ? -(__int128) 0x80000000 : 0, hi = is_signed ? 0x7fffffff : 0xffffffff;
+	    ovf = !ns && (acc < lo || acc > hi);
 	    if (ns)
 	      r = (bu32) acc;
 	    else if (is_signed)
@@ -6730,12 +6799,15 @@ decode_bfplus_mult32 (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
 	    /* a fraction: saturated to 1.31 when signed or mixed, to 0.32 (0 .. 0xFFFFFFFF) for FU and TFU (the
 	       reference's M32MMOD tables; this saturated every format as 1.31 before) */
 	    __int128 x = trunc ? acc >> 32 : bfplus_round_hi (cpu, acc);
+	    __int128 lo = acc_signed ? -(__int128) 0x80000000 : 0, hi = acc_signed ? 0x7fffffff : 0xffffffff;
+	    ovf = x < lo || x > hi;
 	    if (acc_signed)
 	      r = x > 0x7fffffff ? 0x7fffffff : x < -(__int128) 0x80000000 ? 0x80000000 : (bu32) x;
 	    else
 	      r = x > 0xffffffff ? 0xffffffff : x < 0 ? 0 : (bu32) x;
 	  }
 	STORE (DREG (dst), r);
+	bfplus_set_v (cpu, ovf);
       }
   }
 }
@@ -6766,6 +6838,15 @@ decode_bfplus_addc (SIM_CPU *cpu, bu16 iw0, bu16 iw1)
     }
   else
     illegal_instruction (cpu);
+  /* (S) (iw1 bit 13, as in the other dsp32alu forms) saturates an overflowing result to the sign of its true value,
+     which is the first operand's; VS is set with V (the ADSP-BF70x Blackfin+ Programming Reference, "AddSubAC0",
+     pp. 8-10, 8-11: the SAT option, and VS, V, AN, AZ affected; Table 2-18) */
+  if (ASTATREG (v))
+    {
+      SET_ASTATREG (vs, 1);
+      if ((iw1 >> 13) & 1)
+	v = (a >> 31) ? 0x80000000 : 0x7fffffff;
+    }
   SET_ASTATREG (az, v == 0);
   SET_ASTATREG (an, v >> 31);
   STORE (DREG (dst0), v);

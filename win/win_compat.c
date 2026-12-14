@@ -2,9 +2,108 @@
 #include <windows.h>
 #include <stdarg.h>
 #undef open
+#undef fopen
+#undef unlink
+#undef remove
+#undef rmdir
+#undef mkdir
 #undef rename
+#undef _stat64
 #undef setvbuf
 #undef getpid
+
+/* The two POSIX paths the sources name: "/dev/null" is NUL, and /tmp is read as the user's temporary folder, as Git
+   for Windows' shell reads it. Every other path is left as it is. Every call here that takes a path goes through it,
+   so that a path under /tmp is the same place for all of them. */
+static const char *win_path (const char *p, char *buf, size_t size)
+{
+  if (!strcmp (p, "/dev/null")) return "NUL";
+  if (!strncmp (p, "/tmp", 4) && (p[4] == 0 || p[4] == '/')) {
+    char dir[MAX_PATH + 2];
+    DWORD n = GetTempPathA (sizeof dir, dir);
+    if (!n || n >= sizeof dir) return p;
+    if (dir[n - 1] == '\\' || dir[n - 1] == '/') dir[--n] = 0;
+    if (snprintf (buf, size, "%s%s", dir, p + 4) >= (int) size) { errno = ENAMETOOLONG; return 0; }
+    return buf;
+  }
+  return p;
+}
+
+FILE *op1_fopen (const char *path, const char *mode)
+{
+  char buf[1024];
+  const char *q = win_path (path, buf, sizeof buf);
+  return q ? fopen (q, mode) : 0;
+}
+
+int op1_unlink (const char *path)
+{
+  char buf[1024];
+  const char *q = win_path (path, buf, sizeof buf);
+  return q ? _unlink (q) : -1;
+}
+
+int op1_rmdir (const char *path)
+{
+  char buf[1024];
+  const char *q = win_path (path, buf, sizeof buf);
+  return q ? _rmdir (q) : -1;
+}
+
+int op1_mkdir (const char *path)
+{
+  char buf[1024];
+  const char *q = win_path (path, buf, sizeof buf);
+  return q ? _mkdir (q) : -1;
+}
+
+int op1_remove (const char *path)
+{
+  char buf[1024];
+  const char *q = win_path (path, buf, sizeof buf);
+  return q ? remove (q) : -1;
+}
+
+int op1_stat64 (const char *path, struct _stat64 *st)
+{
+  char buf[1024];
+  const char *q = win_path (path, buf, sizeof buf);
+  return q ? _stat64 (q, st) : -1;
+}
+
+/* setenv over _putenv_s, which has no overwrite flag and removes the variable when the value is empty */
+int setenv (const char *name, const char *value, int overwrite)
+{
+  if (!name || !*name || strchr (name, '=')) { errno = EINVAL; return -1; }
+  if (!overwrite && getenv (name)) return 0;
+  errno_t e = _putenv_s (name, value);
+  if (!e) return 0;
+  errno = e;
+  return -1;
+}
+
+/* mkdtemp: the six X's are drawn from the performance counter, the process id and a counter, and not from rand(): the
+   emulator's own random state must not move. */
+char *mkdtemp (char *tmpl)
+{
+  static const char set[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+  static unsigned counter;
+  size_t n = strlen (tmpl);
+  if (n < 6 || strcmp (tmpl + n - 6, "XXXXXX")) { errno = EINVAL; return 0; }
+  for (int tries = 0; tries < 100; tries++) {
+    LARGE_INTEGER c;
+    QueryPerformanceCounter (&c);
+    unsigned long long v = (unsigned long long) c.QuadPart * 6364136223846793005ULL +
+                           ((unsigned long long) GetCurrentProcessId () << 20) + ++counter;
+    for (int i = 0; i < 6; i++) {
+      v = v * 6364136223846793005ULL + 1442695040888963407ULL;
+      tmpl[n - 6 + i] = set[(v >> 33) % (sizeof set - 1)];
+    }
+    if (!op1_mkdir (tmpl)) return tmpl;
+    if (errno != EEXIST) return 0;
+  }
+  return 0;
+}
 
 /* Before main: every file opened in binary mode, stdout and stderr too (the outputs are byte for byte the Mac's). */
 __attribute__((constructor)) static void win_binary_mode (void)
@@ -24,7 +123,9 @@ int op1_open (const char *path, int flags, ...)
     va_end (ap);
     if (!mode) mode = _S_IREAD | _S_IWRITE;
   }
-  return _open (path, flags, mode);
+  char buf[1024];
+  const char *q = win_path (path, buf, sizeof buf);
+  return q ? _open (q, flags, mode) : -1;
 }
 
 /* The eMMC image's descriptor is touched by nothing else (src/hle_dev.c: open, pread, pwrite, close), so the
@@ -43,6 +144,8 @@ ssize_t pwrite (int fd, const void *buf, size_t n, off_t at)
 
 int op1_rename (const char *from, const char *to)
 {
+  char b1[1024], b2[1024];
+  if (!(from = win_path (from, b1, sizeof b1)) || !(to = win_path (to, b2, sizeof b2))) return -1;
   if (MoveFileExA (from, to, MOVEFILE_REPLACE_EXISTING)) return 0;
   switch (GetLastError ()) {
   case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: errno = ENOENT; break;
@@ -73,7 +176,8 @@ struct op1_dir {
 
 DIR *opendir (const char *path)
 {
-  char pat[1024];
+  char pat[1024], buf[1024];
+  if (!(path = win_path (path, buf, sizeof buf))) return 0;
   if (snprintf (pat, sizeof pat, "%s/*", path) >= (int) sizeof pat) { errno = ENAMETOOLONG; return 0; }
   DIR *d = calloc (1, sizeof *d);
   if (!d) return 0;
@@ -191,6 +295,8 @@ int win_self_path (char *buf, size_t size)
 /* A log that this process holds open cannot be renamed here: it is copied, and the new run starts it again. */
 int win_keep_log (const char *from, const char *to)
 {
+  char b1[1024], b2[1024];
+  if (!(from = win_path (from, b1, sizeof b1)) || !(to = win_path (to, b2, sizeof b2))) return -1;
   if (MoveFileExA (from, to, MOVEFILE_REPLACE_EXISTING)) return 0;
   return CopyFileA (from, to, FALSE) ? 0 : -1;
 }

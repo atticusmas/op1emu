@@ -232,6 +232,9 @@ static void shot (const char *name)
   LOG ("input: %.3f s: the screen to %s\n", (double) emu_time / CCLK_HZ, path);
 }
 
+/* --usb-host (src/usbhost.c): a shot when the client asks */
+void hle_input_shot (const char *name) { shot (name); }
+
 /* live mode (src/live.c): events from the server, taken at the next turn of the main loop, before the script's */
 #define LQ 1024
 static struct ev lq[LQ];

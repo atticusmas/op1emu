@@ -102,6 +102,7 @@ static int hook_log (u32 pc, void *arg)
   if (emu_live) live_log_line (line_out);
   { extern int hle_input_triggers (void); extern void hle_input_log_line (const char *);
     if (hle_input_triggers ()) hle_input_log_line (line_out); }      /* "when" lines of an input script */
+  { extern void usbhost_log_line (const char *); usbhost_log_line (line_out); }   /* --usb-host: the client may wait for a line */
   return 0;
 }
 
@@ -302,6 +303,7 @@ void hle_init (void)
   rom_init ();
   hle_fs_init ();
   { void usbmidi_init (void); usbmidi_init (); }     /* --usb-midi-socket / --usb-midi-port (src/usbmidi.c) */
+  { void usbhost_init (void); usbhost_init (); }     /* --usb-host (src/usbhost.c) */
   hle_dev_init ();
   char path[600];
   snprintf (path, sizeof path, "%s/boot.log", emu_out_dir);
@@ -316,6 +318,7 @@ void hle_report (void)
   void hle_dev_report (void);
   hle_dev_report ();
   { void usbmidi_report (void); usbmidi_report (); }
+  { void usbhost_report (void); usbhost_report (); }
   hle_fs_report ();
   if (boot_log) fclose (boot_log);
 }

@@ -1616,6 +1616,7 @@ int main (int argc, char **argv)
     else if (!strcmp (argv[i], "--json-keys")) { extern int emu_json_keys; emu_json_keys = 1; }
     else if (!strcmp (argv[i], "--usb-midi-socket") && i + 1 < argc) { extern const char *emu_usbmidi_socket; emu_usbmidi_socket = argv[++i]; }
     else if (!strcmp (argv[i], "--usb-midi-port") && i + 1 < argc) { extern const char *emu_usbmidi_port; emu_usbmidi_port = argv[++i]; }
+    else if (!strcmp (argv[i], "--usb-host") && i + 1 < argc) { extern const char *emu_usbhost_socket; emu_usbhost_socket = argv[++i]; }   /* the USB controller at register level and a host on a socket (src/usbhost.c) */
     else if (!strcmp (argv[i], "--kb-handler")) { extern int emu_kb_handler; emu_kb_handler = 1; }
     else if (!strcmp (argv[i], "--kb-uart")) { extern int emu_kb_uart; emu_kb_uart = 1; }               /* emulator-gaps: src/hle_input.c */
     else if (!strcmp (argv[i], "--kb-uart-delay") && i + 1 < argc) { extern u32 emu_kb_uart_delay_us; emu_kb_uart_delay_us = strtoul (argv[++i], 0, 0); }
